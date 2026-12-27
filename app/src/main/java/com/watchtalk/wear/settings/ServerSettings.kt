@@ -2,6 +2,7 @@ package com.watchtalk.wear.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.watchtalk.wear.complication.ComplicationSnapshotStore
 import com.watchtalk.wear.network.EluvixCapabilities
 import com.watchtalk.wear.network.PairingRedeemResponse
 import com.watchtalk.wear.protocol.VoiceCatalog
@@ -96,8 +97,40 @@ class ServerSettings(
                 return result.error
             }
         }
+        // Cached complication values are tenant-scoped: purge them whenever a
+        // route is cleared or repointed at a different server/token.
+        val previous = details(route)
+        if (previous.url.trim() != details.url.trim() || previous.token.trim() != details.token.trim()) {
+            purgeComplicationSnapshot()
+        }
         store(details, route)
         return null
+    }
+
+    /**
+     * Removes the pairing: both routes, the paired user, and any cached
+     * complication snapshot, so no tenant data lingers on the watch face.
+     */
+    fun unpair() {
+        for (route in ServerRoute.entries) {
+            store(RouteDetails(), route)
+        }
+        _pairedUser.value = null
+        prefs.putString(KEY_PAIRED_USER, null)
+        purgeComplicationSnapshot()
+        _revision.value += 1
+    }
+
+    /** [unpair] plus the remembered pairing gateway host. */
+    fun clearAll() {
+        unpair()
+        _gatewayHost.value = ""
+        prefs.putString(KEY_GATEWAY_HOST, null)
+        _revision.value += 1
+    }
+
+    private fun purgeComplicationSnapshot() {
+        prefs.putString(ComplicationSnapshotStore.KEY, null)
     }
 
     /**
@@ -127,6 +160,9 @@ class ServerSettings(
             val res = tunnelDetails.configuration(ServerRoute.TUNNEL)
             if (res is ServerConfigResult.Failure) return res.error
         }
+        // Pairing (possibly to a different tenant) invalidates any cached
+        // complication snapshot from the previous tenant.
+        purgeComplicationSnapshot()
         if (tailnetDetails != null) {
             store(tailnetDetails, ServerRoute.TAILNET)
         }

@@ -9,6 +9,8 @@ import androidx.core.content.ContextCompat
 import com.watchtalk.wear.audio.AndroidCallAudioEngine
 import com.watchtalk.wear.audio.WavPlayer
 import com.watchtalk.wear.call.CallForegroundService
+import com.watchtalk.wear.complication.ComplicationSnapshotStore
+import com.watchtalk.wear.network.ComplicationsSnapshot
 import com.watchtalk.wear.network.OkHttpAgentSocket
 import com.watchtalk.wear.network.OkHttpWatchTalkApi
 import com.watchtalk.wear.protocol.ClientInfo
@@ -18,6 +20,7 @@ import com.watchtalk.wear.session.SessionController
 import com.watchtalk.wear.session.VoicemailController
 import com.watchtalk.wear.settings.BuildPrefillValues
 import com.watchtalk.wear.settings.KeystoreSecretStore
+import com.watchtalk.wear.settings.ServerConfigResult
 import com.watchtalk.wear.settings.ServerSettings
 import com.watchtalk.wear.settings.SharedPreferencesStore
 import com.watchtalk.wear.settings.VoiceSettings
@@ -25,6 +28,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -48,6 +52,23 @@ class AppContainer(context: Context) {
     val api = OkHttpWatchTalkApi()
     val acknowledgments = AcknowledgmentStore(File(appContext.cacheDir, "acknowledgments"))
     val previewPlayer = WavPlayer()
+    val complicationStore = ComplicationSnapshotStore(prefs)
+
+    /** Persists a fresh snapshot and nudges bound watch faces to re-render. */
+    private val onComplicationsUpdated: (ComplicationsSnapshot) -> Unit = { snapshot ->
+        complicationStore.save(snapshot)
+        ComplicationSnapshotStore.requestWatchFaceUpdate(appContext)
+    }
+
+    /** Best-effort complications refresh, e.g. when a call returns to Idle. */
+    private fun refreshComplications() {
+        val config = (settings.configuration() as? ServerConfigResult.Success)?.config ?: return
+        appScope.launch {
+            runCatching { api.complications(config) }
+                .getOrNull()
+                ?.let(onComplicationsUpdated)
+        }
+    }
 
     val clientInfo = ClientInfo(
         app = "WatchTalk",
@@ -83,8 +104,10 @@ class AppContainer(context: Context) {
             CallForegroundService.syncWithPhase(appContext, phase, isMuted)
             if (phase == SessionController.Phase.Idle) {
                 voicemails.refresh()
+                refreshComplications()
             }
         },
+        onComplicationsUpdated = onComplicationsUpdated,
     )
 
     val serverStatus = ServerStatusController(
@@ -97,6 +120,7 @@ class AppContainer(context: Context) {
             session.clearTransientServerFailure()
             voicemails.refresh()
         },
+        onComplicationsUpdated = onComplicationsUpdated,
     )
 }
 

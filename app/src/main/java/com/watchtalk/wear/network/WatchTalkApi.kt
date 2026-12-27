@@ -8,8 +8,10 @@ import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.CacheControl
@@ -78,6 +80,23 @@ private data class WaitingVoicemailsResponse(
     val voicemails: List<Voicemail>,
 )
 
+/**
+ * Watch-face complication values (Phase 8). Brain serves camelCase from
+ * `/api/v1/watch/complications`; the watchtalk-server `GET /complications`
+ * proxy and any custom proxy may serve snake_case, so both spellings decode.
+ * Encoding (snapshot persistence) always uses the camelCase primary names.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable
+data class ComplicationsSnapshot(
+    @JsonNames("cluster_shield") val clusterShield: String = "green",
+    @JsonNames("pending_approvals") val pendingApprovals: Int = 0,
+    @JsonNames("next_commitment") val nextCommitment: String = "All clear",
+    @JsonNames("short_text") val shortText: String = "OK",
+    @JsonNames("updated_at") val updatedAt: String = "",
+    @JsonNames("tenant_id") val tenantId: String = "",
+)
+
 sealed class ApiRequestException(message: String) : Exception(message) {
     class Rejected(val status: Int) : ApiRequestException("Server rejected the token (HTTP $status)")
     class PairingRejected(val status: Int) : ApiRequestException("Pairing rejected (HTTP $status)")
@@ -121,6 +140,7 @@ interface WatchTalkApiClient {
     suspend fun deleteVoicemail(voicemailId: String, server: ServerConfiguration)
     suspend fun reportMissedCall(callId: String, server: ServerConfiguration)
     suspend fun redeemPairing(gatewayHostOrUrl: String, code: String, deviceModel: String): PairingRedeemResponse
+    suspend fun complications(server: ServerConfiguration): ComplicationsSnapshot
 }
 
 class OkHttpWatchTalkApi(
@@ -280,6 +300,20 @@ class OkHttpWatchTalkApi(
             }
             401, 403, 429 -> throw ApiRequestException.PairingRejected(status)
             else -> throw mapStatus(status)
+        }
+    }
+
+    override suspend fun complications(server: ServerConfiguration): ComplicationsSnapshot {
+        val req = server.authorizedRequestBuilder(listOf("complications"))
+            .cacheControl(CacheControl.FORCE_NETWORK)
+            .get()
+            .build()
+        val (bytes, status, _) = execute(req)
+        if (status != 200) throw mapStatus(status)
+        return try {
+            json.decodeFromString<ComplicationsSnapshot>(String(bytes, Charsets.UTF_8))
+        } catch (_: Exception) {
+            throw ApiRequestException.InvalidResponse()
         }
     }
 

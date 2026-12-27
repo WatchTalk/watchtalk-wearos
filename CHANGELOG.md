@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Phase 8 Eluvix WatchTalk integration: `approval.staged` / `approval.result` / `complications.update` wire frames and `approval.decide` wrist decisions, with an in-call staged-approval banner (Approve/Reject pills for voice-approvable kinds, amber "Passkey tap on phone" badge with no approve button otherwise).
+- `GET /complications` client (camelCase and snake_case tolerant) with a persisted complication snapshot; `SHORT_TEXT`/`LONG_TEXT` complications now render cluster shield, pending-approval count, and next commitment (300 s update period), refreshed on idle, from the status monitor, and mid-call. Unpairing, clearing, or switching tenants purges the cached snapshot.
+
 ## [0.2.0] - 2026-12-07
 
 ### Added
