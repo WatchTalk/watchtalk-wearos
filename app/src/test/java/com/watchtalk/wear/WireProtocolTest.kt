@@ -23,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class WireProtocolTest {
@@ -135,6 +136,114 @@ class WireProtocolTest {
             ServerMessage.Unknown("future.feature"),
             ServerMessage.decode("""{"type":"future.feature","protocol_version":1,"extra":true}""")
         )
+    }
+
+    @Test
+    fun approvalDecideEncodesWireContract() {
+        val approved = ClientMessage.ApprovalDecide(approvalId = "appr-1", decision = "approved")
+        val root = Json.parseToJsonElement(approved.encoded()).jsonObject
+        assertEquals("approval.decide", root["type"]?.jsonPrimitive?.content)
+        assertEquals(1, root["protocol_version"]?.jsonPrimitive?.content?.toInt())
+        assertEquals("appr-1", root["approval_id"]?.jsonPrimitive?.content)
+        assertEquals("approved", root["decision"]?.jsonPrimitive?.content)
+
+        val rejected = ClientMessage.ApprovalDecide(approvalId = "appr-2", decision = "rejected")
+        assertEquals(
+            "rejected",
+            Json.parseToJsonElement(rejected.encoded()).jsonObject["decision"]?.jsonPrimitive?.content,
+        )
+    }
+
+    @Test
+    fun approvalDecideRejectsInvalidDecision() {
+        try {
+            ClientMessage.ApprovalDecide(approvalId = "appr-1", decision = "maybe")
+            fail("expected IllegalArgumentException for invalid decision")
+        } catch (_: IllegalArgumentException) {
+            // Expected: only "approved" / "rejected" may reach the wire.
+        }
+    }
+
+    @Test
+    fun decodesApprovalAndComplicationsFrames() {
+        assertEquals(
+            ServerMessage.ApprovalStaged(
+                approvalId = "appr-1",
+                kind = "delegate-work",
+                title = "Delegate: fix the flaky test",
+                voiceApprovable = true,
+                expiresAt = "2026-12-27T14:00:00Z",
+            ),
+            ServerMessage.decode(
+                """{"type":"approval.staged","protocol_version":1,"approval_id":"appr-1","kind":"delegate-work","title":"Delegate: fix the flaky test","voice_approvable":true,"expires_at":"2026-12-27T14:00:00Z"}"""
+            ),
+        )
+        // NEVER_VOICE_KINDS stage with voice_approvable=false and no expiry.
+        assertEquals(
+            ServerMessage.ApprovalStaged(
+                approvalId = "appr-2",
+                kind = "email-send-external",
+                title = "Send email to vendor",
+                voiceApprovable = false,
+                expiresAt = null,
+            ),
+            ServerMessage.decode(
+                """{"type":"approval.staged","protocol_version":1,"approval_id":"appr-2","kind":"email-send-external","title":"Send email to vendor","voice_approvable":false}"""
+            ),
+        )
+        assertEquals(
+            ServerMessage.ApprovalResult(
+                approvalId = "appr-1",
+                decision = "approved",
+                ok = true,
+                status = "executed",
+                message = "Delegated",
+            ),
+            ServerMessage.decode(
+                """{"type":"approval.result","protocol_version":1,"approval_id":"appr-1","decision":"approved","ok":true,"status":"executed","message":"Delegated"}"""
+            ),
+        )
+        // status/message are optional on the wire.
+        assertEquals(
+            ServerMessage.ApprovalResult(
+                approvalId = "appr-2",
+                decision = "rejected",
+                ok = false,
+            ),
+            ServerMessage.decode(
+                """{"type":"approval.result","protocol_version":1,"approval_id":"appr-2","decision":"rejected","ok":false}"""
+            ),
+        )
+        assertEquals(
+            ServerMessage.ComplicationsUpdate(
+                clusterShield = "amber",
+                pendingApprovals = 2,
+                nextCommitment = "Dentist 3pm",
+                shortText = "WARN",
+                updatedAt = "2026-12-27T13:55:00Z",
+            ),
+            ServerMessage.decode(
+                """{"type":"complications.update","protocol_version":1,"cluster_shield":"amber","pending_approvals":2,"next_commitment":"Dentist 3pm","short_text":"WARN","updated_at":"2026-12-27T13:55:00Z"}"""
+            ),
+        )
+        // Unknown future types still map to Unknown, never crash the call.
+        assertEquals(
+            ServerMessage.Unknown("approval.future"),
+            ServerMessage.decode("""{"type":"approval.future","protocol_version":1,"approval_id":"x"}"""),
+        )
+    }
+
+    @Test
+    fun malformedApprovalFrameThrowsInvalidFields() {
+        try {
+            // Missing voice_approvable/title: must not silently stage.
+            ServerMessage.decode(
+                """{"type":"approval.staged","protocol_version":1,"approval_id":"appr-1","kind":"delegate-work"}"""
+            )
+            fail("expected DecodingException.InvalidFields")
+        } catch (e: ServerMessage.DecodingException.InvalidFields) {
+            assertEquals("approval.staged", e.messageType)
+        }
     }
 
     @Test(expected = ServerMessage.DecodingException.TooLarge::class)

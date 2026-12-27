@@ -55,6 +55,7 @@ fun CallScreen(
     isMuted: Boolean,
     transcript: String?,
     routeInfo: ServerMessage.AgentRoute? = null,
+    stagedApproval: ServerMessage.ApprovalStaged? = null,
     voicemailCount: Int,
     serverStatus: ServerStatusController.Status,
     onStart: () -> Unit,
@@ -62,6 +63,8 @@ fun CallScreen(
     onToggleMute: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenVoicemails: () -> Unit,
+    onApproveStaged: (String) -> Unit = {},
+    onRejectStaged: (String) -> Unit = {},
 ) {
     val canEditSettings = phase == SessionController.Phase.Idle || phase is SessionController.Phase.Failed
 
@@ -138,6 +141,9 @@ fun CallScreen(
                         isMuted = isMuted,
                         transcript = transcript,
                         routeInfo = routeInfo,
+                        stagedApproval = stagedApproval,
+                        onApproveStaged = onApproveStaged,
+                        onRejectStaged = onRejectStaged,
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(
@@ -282,6 +288,9 @@ private fun ActiveCallStatus(
     isMuted: Boolean,
     transcript: String?,
     routeInfo: ServerMessage.AgentRoute?,
+    stagedApproval: ServerMessage.ApprovalStaged? = null,
+    onApproveStaged: (String) -> Unit = {},
+    onRejectStaged: (String) -> Unit = {},
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -289,6 +298,13 @@ private fun ActiveCallStatus(
     ) {
         if (routeInfo != null) {
             RouteBadge(routeInfo = routeInfo)
+        }
+        if (stagedApproval != null) {
+            StagedApprovalBanner(
+                stagedApproval = stagedApproval,
+                onApprove = { onApproveStaged(stagedApproval.approvalId) },
+                onReject = { onRejectStaged(stagedApproval.approvalId) },
+            )
         }
         when (activity) {
             SessionController.Activity.RECONNECTING -> {
@@ -369,6 +385,100 @@ private fun RouteBadge(routeInfo: ServerMessage.AgentRoute) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Compact wrist banner for a server-staged approval (Phase 8).
+ *
+ * Voice-approvable kinds (`file-issue`, `run-report`, `delegate-work`,
+ * `reminder-complete`) get one-tap Approve/Reject pills without hanging up.
+ * Everything else (`NEVER_VOICE_KINDS`) shows an amber passkey badge and no
+ * wrist approve button: the hardware-UV passkey tap happens on the phone.
+ */
+@Composable
+private fun StagedApprovalBanner(
+    stagedApproval: ServerMessage.ApprovalStaged,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth(0.92f)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        if (!stagedApproval.voiceApprovable) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(WatchOrange.copy(alpha = 0.18f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = "Passkey tap on phone",
+                    color = WatchOrange,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Text(
+            text = stagedApproval.title,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (stagedApproval.voiceApprovable) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Chip(
+                    onClick = onApprove,
+                    colors = ChipDefaults.primaryChipColors(
+                        backgroundColor = WatchGreen,
+                        contentColor = Color.Black,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp),
+                    label = {
+                        Text(
+                            text = "Approve",
+                            color = Color.Black,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    },
+                )
+                Chip(
+                    onClick = onReject,
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp),
+                    label = {
+                        Text(
+                            text = "Reject",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
+        }
     }
 }
 

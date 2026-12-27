@@ -153,6 +153,32 @@ sealed interface ClientMessage {
             return wireJson.encodeToString(body)
         }
     }
+
+    /**
+     * Wrist decision on a server-staged approval (Phase 8). Only ever sent for
+     * `voice_approvable` approvals; `NEVER_VOICE_KINDS` require a passkey tap
+     * on the phone and are enforced server-side as well.
+     */
+    data class ApprovalDecide(
+        val approvalId: String,
+        val decision: String,
+    ) : ClientMessage {
+        init {
+            require(decision == "approved" || decision == "rejected") {
+                "decision must be 'approved' or 'rejected'"
+            }
+        }
+
+        override fun encoded(): String {
+            val body = ApprovalDecideEnvelope(
+                type = "approval.decide",
+                protocolVersion = WireProtocol.VERSION,
+                approvalId = approvalId,
+                decision = decision,
+            )
+            return wireJson.encodeToString(body)
+        }
+    }
 }
 
 @Serializable
@@ -185,6 +211,14 @@ private data class SessionEndEnvelope(
     val stats: CallStats? = null,
 )
 
+@Serializable
+private data class ApprovalDecideEnvelope(
+    val type: String,
+    @SerialName("protocol_version") val protocolVersion: Int,
+    @SerialName("approval_id") val approvalId: String,
+    val decision: String,
+)
+
 sealed interface ServerMessage {
     data class SessionReady(
         val sessionId: String,
@@ -208,6 +242,34 @@ sealed interface ServerMessage {
     ) : ServerMessage
     data class SessionEnd(val reason: EndReason) : ServerMessage
     data class ErrorMessage(val code: String, val message: String, val fatal: Boolean) : ServerMessage
+
+    /** Server staged an approval awaiting a decision (Phase 8). */
+    data class ApprovalStaged(
+        val approvalId: String,
+        val kind: String,
+        val title: String,
+        val voiceApprovable: Boolean,
+        val expiresAt: String? = null,
+    ) : ServerMessage
+
+    /** Outcome of an approval decision, from any surface (Phase 8). */
+    data class ApprovalResult(
+        val approvalId: String,
+        val decision: String,
+        val ok: Boolean,
+        val status: String = "",
+        val message: String = "",
+    ) : ServerMessage
+
+    /** Fresh watch-face complication values pushed mid-call (Phase 8). */
+    data class ComplicationsUpdate(
+        val clusterShield: String,
+        val pendingApprovals: Int,
+        val nextCommitment: String,
+        val shortText: String = "OK",
+        val updatedAt: String = "",
+    ) : ServerMessage
+
     data class Unknown(val type: String) : ServerMessage
 
     sealed interface EndReason {
@@ -306,6 +368,36 @@ sealed interface ServerMessage {
                     val body = decodeBody<ErrorBody>(root, type)
                     ErrorMessage(code = body.code, message = body.message, fatal = body.fatal)
                 }
+                "approval.staged" -> {
+                    val body = decodeBody<ApprovalStagedBody>(root, type)
+                    ApprovalStaged(
+                        approvalId = body.approvalId,
+                        kind = body.kind,
+                        title = body.title,
+                        voiceApprovable = body.voiceApprovable,
+                        expiresAt = body.expiresAt,
+                    )
+                }
+                "approval.result" -> {
+                    val body = decodeBody<ApprovalResultBody>(root, type)
+                    ApprovalResult(
+                        approvalId = body.approvalId,
+                        decision = body.decision,
+                        ok = body.ok,
+                        status = body.status,
+                        message = body.message,
+                    )
+                }
+                "complications.update" -> {
+                    val body = decodeBody<ComplicationsUpdateBody>(root, type)
+                    ComplicationsUpdate(
+                        clusterShield = body.clusterShield,
+                        pendingApprovals = body.pendingApprovals,
+                        nextCommitment = body.nextCommitment,
+                        shortText = body.shortText,
+                        updatedAt = body.updatedAt,
+                    )
+                }
                 else -> Unknown(type)
             }
         }
@@ -353,6 +445,33 @@ private data class ErrorBody(
     val code: String,
     val message: String,
     val fatal: Boolean,
+)
+
+@Serializable
+private data class ApprovalStagedBody(
+    @SerialName("approval_id") val approvalId: String,
+    val kind: String,
+    val title: String,
+    @SerialName("voice_approvable") val voiceApprovable: Boolean,
+    @SerialName("expires_at") val expiresAt: String? = null,
+)
+
+@Serializable
+private data class ApprovalResultBody(
+    @SerialName("approval_id") val approvalId: String,
+    val decision: String,
+    val ok: Boolean,
+    val status: String = "",
+    val message: String = "",
+)
+
+@Serializable
+private data class ComplicationsUpdateBody(
+    @SerialName("cluster_shield") val clusterShield: String,
+    @SerialName("pending_approvals") val pendingApprovals: Int,
+    @SerialName("next_commitment") val nextCommitment: String,
+    @SerialName("short_text") val shortText: String = "OK",
+    @SerialName("updated_at") val updatedAt: String = "",
 )
 
 internal val wireJson = Json {

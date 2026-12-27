@@ -6,6 +6,7 @@ import com.watchtalk.wear.audio.WireOpusDecoder
 import com.watchtalk.wear.audio.WireOpusEncoder
 import com.watchtalk.wear.network.AgentSocketing
 import com.watchtalk.wear.network.ApiRequestException
+import com.watchtalk.wear.network.ComplicationsSnapshot
 import com.watchtalk.wear.network.OpeningDownload
 import com.watchtalk.wear.network.OpeningSource
 import com.watchtalk.wear.network.SocketEvent
@@ -22,6 +23,7 @@ import com.watchtalk.wear.protocol.WireProtocol
 import com.watchtalk.wear.settings.ServerConfigResult
 import com.watchtalk.wear.settings.ServerConfiguration
 import com.watchtalk.wear.settings.VoiceSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,6 +48,7 @@ class SessionController(
     private val configurationProvider: () -> ServerConfigResult,
     private val hasMicPermission: () -> Boolean = { true },
     private val onCallServiceState: ((Phase, Boolean) -> Unit)? = null,
+    private val onComplicationsUpdated: ((ComplicationsSnapshot) -> Unit)? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     enum class Activity {
@@ -74,6 +77,9 @@ class SessionController(
 
     private val _routeInfo = MutableStateFlow<ServerMessage.AgentRoute?>(null)
     val routeInfo: StateFlow<ServerMessage.AgentRoute?> = _routeInfo.asStateFlow()
+
+    private val _stagedApproval = MutableStateFlow<ServerMessage.ApprovalStaged?>(null)
+    val stagedApproval: StateFlow<ServerMessage.ApprovalStaged?> = _stagedApproval.asStateFlow()
 
     private var activeServer: ServerConfiguration? = null
     private var voicemailId: String? = null
@@ -145,6 +151,17 @@ class SessionController(
         _isMuted.value = next
         audio.isMuted = next
         onCallServiceState?.invoke(_phase.value, next)
+    }
+
+    /**
+     * Sends the wearer's wrist decision for a staged approval (Phase 8).
+     * No-op outside an active call; the banner clears when the server's
+     * `approval.result` for this approval arrives.
+     */
+    fun decideApproval(approvalId: String, approved: Boolean) {
+        if (_phase.value !is Phase.Active) return
+        val decision = if (approved) "approved" else "rejected"
+        socket.send(ClientMessage.ApprovalDecide(approvalId = approvalId, decision = decision))
     }
 
     fun end() {
@@ -380,6 +397,28 @@ class SessionController(
                 _routeInfo.value = msg
             }
 
+            is ServerMessage.ApprovalStaged -> {
+                _stagedApproval.value = msg
+            }
+
+            is ServerMessage.ApprovalResult -> {
+                if (_stagedApproval.value?.approvalId == msg.approvalId) {
+                    _stagedApproval.value = null
+                }
+            }
+
+            is ServerMessage.ComplicationsUpdate -> {
+                onComplicationsUpdated?.invoke(
+                    ComplicationsSnapshot(
+                        clusterShield = msg.clusterShield,
+                        pendingApprovals = msg.pendingApprovals,
+                        nextCommitment = msg.nextCommitment,
+                        shortText = msg.shortText,
+                        updatedAt = msg.updatedAt,
+                    )
+                )
+            }
+
             is ServerMessage.SessionEnd -> {
                 if (_phase.value == Phase.Ending) {
                     hangupTimeoutJob?.cancel()
@@ -510,6 +549,7 @@ class SessionController(
 
     private fun fail(failure: CallFailure, detail: String? = null) {
         cancelAllTimers()
+        _stagedApproval.value = null
         audio.stop()
         socket.cancel()
         val server = activeServer
@@ -525,6 +565,7 @@ class SessionController(
         _isMuted.value = false
         _transcript.value = null
         _routeInfo.value = null
+        _stagedApproval.value = null
         updatePhase(Phase.Idle)
         refreshAcknowledgmentAfterCall(server)
     }
@@ -560,6 +601,7 @@ class SessionController(
 
     private fun resetPerCallCounters() {
         _routeInfo.value = null
+        _stagedApproval.value = null
         resumeInfo = null
         playedAcknowledgment = false
         playedOpening = false
@@ -616,6 +658,7 @@ class ServerStatusController(
     private val acknowledgments: AcknowledgmentStore,
     private val configurationProvider: () -> ServerConfigResult,
     private val onServerLive: (() -> Unit)? = null,
+    private val onComplicationsUpdated: ((ComplicationsSnapshot) -> Unit)? = null,
 ) {
     sealed interface Status {
         data object Unknown : Status
@@ -643,6 +686,16 @@ class ServerStatusController(
             voices.updateEluvix(list.eluvix)
             _status.value = Status.Live
             onServerLive?.invoke()
+            // Best-effort: keep watch-face complications fresh while the app
+            // is open on Idle. A complications failure never marks the
+            // server down (older servers may not serve the endpoint).
+            try {
+                onComplicationsUpdated?.invoke(api.complications(server))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the cached snapshot.
+            }
             acknowledgments.refresh(api, server, voices.effectiveVoiceId())
         } catch (e: ApiRequestException) {
             _status.value = Status.Down(e.userMessage(loadingList = true))

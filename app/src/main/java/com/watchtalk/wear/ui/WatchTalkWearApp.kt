@@ -38,6 +38,7 @@ fun WatchTalkWearApp(container: AppContainer) {
         val isMuted by container.session.isMuted.collectAsState()
         val transcript by container.session.transcript.collectAsState()
         val routeInfo by container.session.routeInfo.collectAsState()
+        val stagedApproval by container.session.stagedApproval.collectAsState()
         val voicemails by container.voicemails.voicemails.collectAsState()
         val serverStatus by container.serverStatus.status.collectAsState()
         val activeRoute by container.settings.activeRoute.collectAsState()
@@ -140,11 +141,14 @@ fun WatchTalkWearApp(container: AppContainer) {
                         isMuted = isMuted,
                         transcript = transcript,
                         routeInfo = routeInfo,
+                        stagedApproval = stagedApproval,
                         voicemailCount = voicemails.size,
                         serverStatus = serverStatus,
                         onStart = { startWithMicCheck(null) },
                         onEnd = { container.session.end() },
                         onToggleMute = { container.session.toggleMute() },
+                        onApproveStaged = { id -> container.session.decideApproval(id, true) },
+                        onRejectStaged = { id -> container.session.decideApproval(id, false) },
                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
                         onOpenVoicemails = {
                             if (voicemails.size == 1) {

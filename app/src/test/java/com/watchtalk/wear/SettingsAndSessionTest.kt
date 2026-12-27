@@ -1,8 +1,12 @@
 package com.watchtalk.wear
 
 import com.watchtalk.wear.audio.AudioEngining
+import com.watchtalk.wear.complication.ComplicationSnapshotStore
 import com.watchtalk.wear.network.AcknowledgmentDownload
 import com.watchtalk.wear.network.AgentSocketing
+import com.watchtalk.wear.network.ApiRequestException
+import com.watchtalk.wear.network.ComplicationsSnapshot
+import com.watchtalk.wear.network.OkHttpWatchTalkApi
 import com.watchtalk.wear.network.OpeningDownload
 import com.watchtalk.wear.network.OpeningSource
 import com.watchtalk.wear.network.PairingRedeemResponse
@@ -14,7 +18,9 @@ import com.watchtalk.wear.protocol.AudioFormats
 import com.watchtalk.wear.protocol.ClientInfo
 import com.watchtalk.wear.protocol.ClientMessage
 import com.watchtalk.wear.protocol.ServerMessage
+import com.watchtalk.wear.session.AcknowledgmentStore
 import com.watchtalk.wear.session.CallFailure
+import com.watchtalk.wear.session.ServerStatusController
 import com.watchtalk.wear.session.SessionController
 import com.watchtalk.wear.settings.BuildPrefillValues
 import com.watchtalk.wear.settings.InMemoryPreferencesStore
@@ -25,15 +31,19 @@ import com.watchtalk.wear.settings.ServerRoute
 import com.watchtalk.wear.settings.ServerSettings
 import com.watchtalk.wear.settings.VoiceSettings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -357,6 +367,291 @@ class SettingsAndSessionTest {
         assertEquals("cf-id", settings.details(ServerRoute.TUNNEL).accessClientId)
         assertEquals("cf-sec", settings.details(ServerRoute.TUNNEL).accessClientSecret)
     }
+
+    @Test
+    fun stagedApprovalDecideAndClearLifecycle() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val fakeSocket = FakeSocket()
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        settings.save(
+            com.watchtalk.wear.settings.RouteDetails(
+                url = "wss://agent.example.com/ws",
+                token = "secret",
+            ),
+            ServerRoute.TAILNET,
+        )
+        val complications = mutableListOf<ComplicationsSnapshot>()
+        val controller = SessionController(
+            scope = scope,
+            socket = fakeSocket,
+            audio = FakeAudioEngine(),
+            api = FakeApi(),
+            clientInfo = ClientInfo("WatchTalk", "0.1.0", "wearOS", "14", "Watch"),
+            voices = VoiceSettings(prefs),
+            audioCodecs = emptyList(),
+            configurationProvider = { settings.configuration() },
+            onComplicationsUpdated = { complications += it },
+        )
+
+        // Negative control: deciding outside an active call sends nothing.
+        controller.decideApproval("appr-1", approved = true)
+        assertTrue(fakeSocket.sentMessages.isEmpty())
+
+        controller.start()
+        runCurrent()
+        fakeSocket.emit(SocketEvent.Opened(isDirectNetwork = true))
+        runCurrent()
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.SessionReady(
+                    sessionId = "s-1",
+                    audio = AudioFormats.VERSION_1,
+                    resumeToken = "res-1",
+                )
+            )
+        )
+        runCurrent()
+        assertNull(controller.stagedApproval.value)
+
+        val staged = ServerMessage.ApprovalStaged(
+            approvalId = "appr-1",
+            kind = "delegate-work",
+            title = "Delegate: fix the flaky test",
+            voiceApprovable = true,
+        )
+        fakeSocket.emit(SocketEvent.Control(staged))
+        runCurrent()
+        assertEquals(staged, controller.stagedApproval.value)
+
+        controller.decideApproval("appr-1", approved = true)
+        val decide = fakeSocket.sentMessages.last() as ClientMessage.ApprovalDecide
+        assertEquals("appr-1", decide.approvalId)
+        assertEquals("approved", decide.decision)
+        // Banner stays until the server confirms with approval.result.
+        assertEquals(staged, controller.stagedApproval.value)
+
+        // Negative control: a result for a different approval must not clear.
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalResult(
+                    approvalId = "appr-other",
+                    decision = "approved",
+                    ok = true,
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(staged, controller.stagedApproval.value)
+
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalResult(
+                    approvalId = "appr-1",
+                    decision = "approved",
+                    ok = true,
+                    status = "executed",
+                )
+            )
+        )
+        runCurrent()
+        assertNull(controller.stagedApproval.value)
+
+        // complications.update forwards a snapshot to the store callback.
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ComplicationsUpdate(
+                    clusterShield = "amber",
+                    pendingApprovals = 1,
+                    nextCommitment = "Dentist 3pm",
+                    shortText = "WARN",
+                    updatedAt = "2026-12-27T13:55:00Z",
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(
+            listOf(
+                ComplicationsSnapshot(
+                    clusterShield = "amber",
+                    pendingApprovals = 1,
+                    nextCommitment = "Dentist 3pm",
+                    shortText = "WARN",
+                    updatedAt = "2026-12-27T13:55:00Z",
+                )
+            ),
+            complications,
+        )
+
+        // Hanging up with a staged approval clears it on return to Idle.
+        fakeSocket.emit(SocketEvent.Control(staged))
+        runCurrent()
+        assertEquals(staged, controller.stagedApproval.value)
+        controller.end()
+        runCurrent()
+        advanceTimeBy(SessionController.HANGUP_WAIT_MS + 50)
+        runCurrent()
+        assertEquals(SessionController.Phase.Idle, controller.phase.value)
+        assertNull(controller.stagedApproval.value)
+    }
+
+    @Test
+    fun complicationSnapshotStoreRoundTripAndCorruption() {
+        val prefs = InMemoryPreferencesStore()
+        val store = ComplicationSnapshotStore(prefs)
+        assertNull(store.load())
+
+        val snapshot = ComplicationsSnapshot(
+            clusterShield = "red",
+            pendingApprovals = 3,
+            nextCommitment = "Standup 9am",
+            shortText = "ALRT",
+            updatedAt = "2026-12-27T13:55:00Z",
+            tenantId = "josh",
+        )
+        store.save(snapshot)
+        assertEquals(snapshot, store.load())
+        assertEquals(snapshot, ComplicationSnapshotStore(prefs).load())
+
+        store.clear()
+        assertNull(store.load())
+
+        // Negative control: corrupt persisted JSON loads as no snapshot.
+        prefs.putString(ComplicationSnapshotStore.KEY, "{not json")
+        assertNull(store.load())
+    }
+
+    @Test
+    fun unpairAndClearAllPurgeComplicationSnapshot() {
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        val store = ComplicationSnapshotStore(prefs)
+        settings.applyPairing(
+            PairingRedeemResponse(
+                userId = "josh",
+                token = "watch-bearer-token-value-1234567890",
+                tailnetUrl = "wss://watch.mesh.example.local/ws",
+            )
+        )
+        store.save(ComplicationsSnapshot(clusterShield = "amber", pendingApprovals = 1))
+        assertTrue(store.load() != null)
+
+        settings.unpair()
+        assertNull(store.load())
+        assertNull(settings.pairedUser.value)
+        assertFalse(settings.isConfigured(ServerRoute.TAILNET))
+
+        // Re-pairing to another tenant also purges the previous snapshot.
+        store.save(ComplicationsSnapshot(clusterShield = "green"))
+        settings.applyPairing(
+            PairingRedeemResponse(
+                userId = "mom",
+                token = "watch-bearer-token-value-0987654321",
+                tailnetUrl = "wss://watch.mesh.example.local/ws",
+            )
+        )
+        assertNull(store.load())
+        assertEquals("mom", settings.pairedUser.value)
+
+        store.save(ComplicationsSnapshot(clusterShield = "red"))
+        settings.clearAll()
+        assertNull(store.load())
+        assertNull(settings.pairedUser.value)
+        assertEquals("", settings.gatewayHost.value)
+    }
+
+    @Test
+    fun serverStatusRefreshesComplicationsBestEffort() = runTest {
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        settings.save(
+            com.watchtalk.wear.settings.RouteDetails(
+                url = "wss://agent.example.com/ws",
+                token = "secret",
+            ),
+            ServerRoute.TAILNET,
+        )
+        val api = FakeApi()
+        val received = mutableListOf<ComplicationsSnapshot>()
+        val status = ServerStatusController(
+            scope = TestScope(StandardTestDispatcher(testScheduler)),
+            api = api,
+            voices = VoiceSettings(prefs),
+            acknowledgments = AcknowledgmentStore(),
+            configurationProvider = { settings.configuration() },
+            onComplicationsUpdated = { received += it },
+        )
+
+        status.checkOnce()
+        assertEquals(ServerStatusController.Status.Live, status.status.value)
+        assertEquals(listOf(api.complicationsSnapshot), received)
+
+        // Negative control: a failing complications endpoint (older server)
+        // must not mark the server down or drop the callback contract.
+        api.complicationsError = ApiRequestException.NotFound()
+        status.checkOnce()
+        assertEquals(ServerStatusController.Status.Live, status.status.value)
+        assertEquals(1, received.size)
+    }
+
+    @Test
+    fun complicationsApiParsesCamelAndSnakeCase() {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val config = (ServerConfiguration.load(
+                "ws://localhost:${server.port}/ws",
+                "tok-123",
+            ) as ServerConfigResult.Success).config
+            val api = OkHttpWatchTalkApi()
+
+            // Brain shape: camelCase.
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"clusterShield":"amber","pendingApprovals":2,"nextCommitment":"Dentist 3pm","shortText":"WARN","updatedAt":"2026-12-27T13:55:00Z","tenantId":"josh"}"""
+                    )
+            )
+            val camel = runBlocking { api.complications(config) }
+            assertEquals("amber", camel.clusterShield)
+            assertEquals(2, camel.pendingApprovals)
+            assertEquals("Dentist 3pm", camel.nextCommitment)
+            assertEquals("WARN", camel.shortText)
+            assertEquals("josh", camel.tenantId)
+            val request = server.takeRequest()
+            assertEquals("/complications", request.path)
+            assertEquals("Bearer tok-123", request.getHeader("Authorization"))
+
+            // Proxy shape: snake_case fallback.
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(
+                        """{"cluster_shield":"red","pending_approvals":1,"next_commitment":"Standup 9am","short_text":"ALRT","updated_at":"2026-12-27T14:00:00Z","tenant_id":"mom"}"""
+                    )
+            )
+            val snake = runBlocking { api.complications(config) }
+            assertEquals("red", snake.clusterShield)
+            assertEquals(1, snake.pendingApprovals)
+            assertEquals("Standup 9am", snake.nextCommitment)
+            assertEquals("mom", snake.tenantId)
+
+            // Negative control: rejected token surfaces as Rejected.
+            server.enqueue(MockResponse().setResponseCode(401))
+            try {
+                runBlocking { api.complications(config) }
+                fail("expected ApiRequestException.Rejected")
+            } catch (e: ApiRequestException.Rejected) {
+                assertEquals(401, e.status)
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
 }
 
 private class FakeSocket : AgentSocketing {
@@ -416,6 +711,22 @@ private class FakeAudioEngine : AudioEngining {
 }
 
 private class FakeApi : WatchTalkApiClient {
+    var complicationsSnapshot = ComplicationsSnapshot(
+        clusterShield = "green",
+        pendingApprovals = 0,
+        nextCommitment = "All clear",
+        shortText = "OK",
+        updatedAt = "2026-12-27T13:55:00Z",
+    )
+    var complicationsError: Exception? = null
+    var complicationsCalls = 0
+
+    override suspend fun complications(server: ServerConfiguration): ComplicationsSnapshot {
+        complicationsCalls += 1
+        complicationsError?.let { throw it }
+        return complicationsSnapshot
+    }
+
     override suspend fun voices(server: ServerConfiguration): VoiceList =
         VoiceList(emptyList(), null, false)
 

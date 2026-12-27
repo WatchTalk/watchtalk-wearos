@@ -12,7 +12,8 @@ Standalone Wear OS 3+ (`minSdk 30`) client for WatchTalk, built with Kotlin and 
 - **Voice picker, acknowledgments, openings & voicemails:** Preview server voices (`GET /voices/{id}/sample`), cache instant call-start acknowledgment clips (`ETag` / `304`), play voicemail audio, delete voicemails, and place contextual callbacks (`voicemail_id`).
 - **Eluvix Switchyard routing:** Choose a Switchyard routing tier (`auto`, `eluvix/fast-local`, `eluvix/code-specialist`, `eluvix/heavy-reasoning`, `eluvix/frontier-verified`) under **Settings > Agent > Routing Tier** (`options.tier` in `session.start`), and view the live `Local · $0.00` or `Cloud · <model>` pill badge driven by server `agent.route` events.
 - **1-step VoxNexus pairing & Headscale routing:** Pair the watch with a 6-character code from **Settings > Pair Watch > Pair with Code** (`POST /pair`) to populate both Headscale Mesh (`*.ts.net` / `100.64.0.0/10`) and WAN Edge routes; mesh targets prefer the phone's Headscale tunnel first without waiting on direct Wi-Fi timeouts.
-- **Watch-face complication:** `SHORT_TEXT`, `MONOCHROMATIC_IMAGE`, and `SMALL_IMAGE` complication data source opening the Start screen.
+- **Watch-face complication:** `SHORT_TEXT`, `LONG_TEXT`, `MONOCHROMATIC_IMAGE`, and `SMALL_IMAGE` complication data source opening the Start screen. Short/long text render the Eluvix cluster shield (`OK`/`WARN`/`ALRT`), pending-approval count (`N tap`), and next commitment from `GET /complications` (5-minute update period, cached snapshot fallback; unpaired watches show plain "Talk").
+- **Staged approvals on the wrist:** When the server stages an approval mid-call (`approval.staged`), voice-approvable kinds show the title with one-tap Approve/Reject pills (`approval.decide`) without hanging up; passkey-only kinds show an amber "Passkey tap on phone" badge with no wrist approve button.
 
 ## Build & Test
 
