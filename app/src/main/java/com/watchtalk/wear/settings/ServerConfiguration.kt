@@ -204,7 +204,10 @@ data class ServerConfiguration(
             }
             val parsed = candidate.toHttpUrlOrNull() ?: return null
             val scheme = parsed.scheme.lowercase()
-            if (scheme == "http" && parsed.host.lowercase() !in ALLOWED_WS_LOOPBACKS) {
+            if (scheme == "http" &&
+                parsed.host.lowercase() !in ALLOWED_WS_LOOPBACKS &&
+                !isMeshHost(parsed.host)
+            ) {
                 return null
             }
             if (scheme != "https" && scheme != "http") {

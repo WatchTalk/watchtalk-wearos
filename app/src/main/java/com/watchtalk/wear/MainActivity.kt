@@ -9,15 +9,19 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.watchtalk.wear.session.SessionController
+import com.watchtalk.wear.ui.ROUTE_PAIR_WATCH
 import com.watchtalk.wear.ui.WatchTalkWearApp
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val pendingRoute = MutableStateFlow<String?>(null)
+    private val pendingStartCall = MutableStateFlow(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val appContainer = (application as WatchTalkApplication).container
 
-        // Keep the watch display responsive during active conversations while allowing normal sleep when idle.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 appContainer.session.phase.collect { phase ->
@@ -33,25 +37,35 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            WatchTalkWearApp(container = appContainer)
+            WatchTalkWearApp(
+                container = appContainer,
+                pendingRoute = pendingRoute,
+                pendingStartCall = pendingStartCall,
+            )
         }
-        handleAssistIntent(intent, appContainer.session)
+        handleLaunchIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val appContainer = (application as WatchTalkApplication).container
-        handleAssistIntent(intent, appContainer.session)
+        handleLaunchIntent(intent)
     }
 
-    private fun handleAssistIntent(intent: Intent?, session: SessionController) {
-        val action = intent?.action ?: return
-        if (action == Intent.ACTION_ASSIST || action == "android.intent.action.VOICE_COMMAND") {
-            val phase = session.phase.value
-            if (phase == SessionController.Phase.Idle || phase is SessionController.Phase.Failed) {
-                session.start()
-            }
+    private fun handleLaunchIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(EXTRA_TILE_ACTION) ?: intent?.action ?: return
+        when (action) {
+            ACTION_OPEN_PAIRING -> pendingRoute.value = ROUTE_PAIR_WATCH
+            ACTION_START_CALL,
+            Intent.ACTION_ASSIST,
+            "android.intent.action.VOICE_COMMAND",
+            -> pendingStartCall.value = true
         }
+    }
+
+    companion object {
+        const val ACTION_START_CALL = "com.watchtalk.wear.action.START_CALL"
+        const val ACTION_OPEN_PAIRING = "com.watchtalk.wear.action.OPEN_PAIRING"
+        const val EXTRA_TILE_ACTION = "watchtalk_tile_action"
     }
 }

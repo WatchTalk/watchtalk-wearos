@@ -13,14 +13,18 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import com.watchtalk.wear.MainActivity
 import com.watchtalk.wear.R
 import com.watchtalk.wear.WatchTalkApplication
+import com.watchtalk.wear.protocol.ServerMessage
 import com.watchtalk.wear.session.SessionController
 
 /**
  * Keeps the microphone, CPU, and low-latency Wi-Fi radio awake while a WatchTalk call
- * is active, and surfaces an ongoing call notification with Mute and Hang Up controls.
+ * is active, and surfaces an ongoing call notification + Wear OS OngoingActivity chip
+ * with Mute, Hang Up, and optional 1-tap Approve (voice-approvable only) controls.
  */
 class CallForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -35,6 +39,14 @@ class CallForegroundService : Service() {
         when (intent?.action) {
             ACTION_TOGGLE_MUTE -> {
                 (application as? WatchTalkApplication)?.container?.session?.toggleMute()
+                return START_NOT_STICKY
+            }
+            ACTION_APPROVE_HEAD -> {
+                val approvalId = intent.getStringExtra(EXTRA_APPROVAL_ID)?.takeIf { it.isNotBlank() }
+                if (approvalId != null) {
+                    (application as? WatchTalkApplication)?.container?.session
+                        ?.decideApproval(approvalId, approved = true)
+                }
                 return START_NOT_STICKY
             }
             ACTION_END_CALL -> {
@@ -52,9 +64,18 @@ class CallForegroundService : Service() {
 
         val statusText = intent?.getStringExtra(EXTRA_STATUS) ?: "Voice call active"
         val isMuted = intent?.getBooleanExtra(EXTRA_MUTED, false) ?: false
+        val approvalId = intent?.getStringExtra(EXTRA_APPROVAL_ID)?.takeIf { it.isNotBlank() }
+        val approvalTitle = intent?.getStringExtra(EXTRA_APPROVAL_TITLE)?.takeIf { it.isNotBlank() }
+        val approvalVoiceOk = intent?.getBooleanExtra(EXTRA_APPROVAL_VOICE_OK, false) ?: false
 
         acquireLocksIfNeeded()
-        val notification = buildNotification(statusText, isMuted)
+        val notification = buildNotification(
+            statusText = statusText,
+            isMuted = isMuted,
+            approvalId = approvalId,
+            approvalTitle = approvalTitle,
+            approvalVoiceOk = approvalVoiceOk,
+        )
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
@@ -71,7 +92,6 @@ class CallForegroundService : Service() {
                 )
             }
         } catch (_: Exception) {
-            // In case phoneCall type is restricted without Telecom registration on an OEM build, fallback cleanly
             try {
                 startForeground(
                     NOTIFICATION_ID,
@@ -95,7 +115,7 @@ class CallForegroundService : Service() {
             val pm = getSystemService(PowerManager::class.java)
             wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchTalk:ActiveCall")?.apply {
                 setReferenceCounted(false)
-                acquire(60 * 60 * 1000L) // Bounded at 1 hour safety limit
+                acquire(60 * 60 * 1000L)
             }
         }
         if (wifiLock == null) {
@@ -140,7 +160,13 @@ class CallForegroundService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(statusText: String, isMuted: Boolean): Notification {
+    private fun buildNotification(
+        statusText: String,
+        isMuted: Boolean,
+        approvalId: String? = null,
+        approvalTitle: String? = null,
+        approvalVoiceOk: Boolean = false,
+    ): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -164,29 +190,78 @@ class CallForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val contentText = when {
+            !approvalTitle.isNullOrBlank() && approvalVoiceOk -> "Approve: $approvalTitle"
+            !approvalTitle.isNullOrBlank() -> "Phone passkey tap needed"
+            isMuted -> "$statusText · Muted"
+            else -> statusText
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_watchtalk)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(if (isMuted) "$statusText · Muted" else statusText)
+            .setContentText(contentText)
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, if (isMuted) "Unmute" else "Mute", muteIntent)
             .addAction(0, "End", endIntent)
-            .build()
+
+        // Never expose an Approve action for NEVER_VOICE_KINDS.
+        if (approvalId != null && approvalVoiceOk) {
+            val approveIntent = PendingIntent.getService(
+                this,
+                3,
+                Intent(this, CallForegroundService::class.java)
+                    .setAction(ACTION_APPROVE_HEAD)
+                    .putExtra(EXTRA_APPROVAL_ID, approvalId),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Approve", approveIntent)
+        }
+
+        val ongoingLabel = when {
+            !approvalTitle.isNullOrBlank() && approvalVoiceOk -> "Approve: $approvalTitle"
+            !approvalTitle.isNullOrBlank() -> "Phone tap needed"
+            isMuted -> "$statusText · Muted"
+            else -> statusText
+        }
+        runCatching {
+            val ongoingStatus = Status.Builder()
+                .addTemplate("#status#")
+                .addPart("status", Status.TextPart(ongoingLabel))
+                .build()
+            OngoingActivity.Builder(applicationContext, NOTIFICATION_ID, builder)
+                .setStaticIcon(R.drawable.ic_watchtalk)
+                .setTouchIntent(openAppIntent)
+                .setStatus(ongoingStatus)
+                .build()
+                .apply(applicationContext)
+        }
+
+        return builder.build()
     }
 
     companion object {
         private const val CHANNEL_ID = "watchtalk_active_call"
         private const val NOTIFICATION_ID = 1001
-        private const val ACTION_TOGGLE_MUTE = "com.watchtalk.wear.action.TOGGLE_MUTE"
-        private const val ACTION_END_CALL = "com.watchtalk.wear.action.END_CALL"
-        private const val ACTION_STOP = "com.watchtalk.wear.action.STOP"
-        private const val EXTRA_STATUS = "status"
-        private const val EXTRA_MUTED = "muted"
+        const val ACTION_TOGGLE_MUTE = "com.watchtalk.wear.action.TOGGLE_MUTE"
+        const val ACTION_APPROVE_HEAD = "com.watchtalk.wear.action.APPROVE_HEAD"
+        const val ACTION_END_CALL = "com.watchtalk.wear.action.END_CALL"
+        const val ACTION_STOP = "com.watchtalk.wear.action.STOP"
+        const val EXTRA_STATUS = "status"
+        const val EXTRA_MUTED = "muted"
+        const val EXTRA_APPROVAL_ID = "approval_id"
+        const val EXTRA_APPROVAL_TITLE = "approval_title"
+        const val EXTRA_APPROVAL_VOICE_OK = "approval_voice_ok"
 
-        fun syncWithPhase(context: Context, phase: SessionController.Phase, isMuted: Boolean) {
+        fun syncWithPhase(
+            context: Context,
+            phase: SessionController.Phase,
+            isMuted: Boolean,
+            stagedApproval: ServerMessage.ApprovalStaged? = null,
+        ) {
             val appCtx = context.applicationContext
             val statusText = when (phase) {
                 SessionController.Phase.Starting -> "Starting…"
@@ -206,6 +281,11 @@ class CallForegroundService : Service() {
                     val intent = Intent(appCtx, CallForegroundService::class.java)
                         .putExtra(EXTRA_STATUS, statusText)
                         .putExtra(EXTRA_MUTED, isMuted)
+                    if (stagedApproval != null) {
+                        intent.putExtra(EXTRA_APPROVAL_ID, stagedApproval.approvalId)
+                        intent.putExtra(EXTRA_APPROVAL_TITLE, stagedApproval.title)
+                        intent.putExtra(EXTRA_APPROVAL_VOICE_OK, stagedApproval.voiceApprovable)
+                    }
                     appCtx.startForegroundService(intent)
                 } else {
                     appCtx.stopService(Intent(appCtx, CallForegroundService::class.java))

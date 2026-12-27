@@ -9,6 +9,7 @@ import androidx.wear.watchface.complications.data.LongTextComplicationData
 import androidx.wear.watchface.complications.data.MonochromaticImage
 import androidx.wear.watchface.complications.data.MonochromaticImageComplicationData
 import androidx.wear.watchface.complications.data.PlainComplicationText
+import androidx.wear.watchface.complications.data.RangedValueComplicationData
 import androidx.wear.watchface.complications.data.ShortTextComplicationData
 import androidx.wear.watchface.complications.data.SmallImage
 import androidx.wear.watchface.complications.data.SmallImageComplicationData
@@ -130,6 +131,48 @@ class WatchTalkComplicationService : SuspendingComplicationDataSourceService() {
                 .setMonochromaticImage(monoImage)
                 .setTapAction(tapIntent)
                 .build()
+
+            ComplicationType.RANGED_VALUE -> {
+                if (snapshot == null) {
+                    RangedValueComplicationData.Builder(
+                        value = 0f,
+                        min = 0f,
+                        max = 100f,
+                        contentDescription = description,
+                    )
+                        .setText(PlainComplicationText.Builder("Talk").build())
+                        .setMonochromaticImage(monoImage)
+                        .setTapAction(tapIntent)
+                        .build()
+                } else {
+                    val shieldLabel = when (snapshot.clusterShield.lowercase()) {
+                        "red" -> "ALRT"
+                        "amber" -> "WARN"
+                        else -> "OK"
+                    }
+                    val gaugeValue = when (snapshot.clusterShield.lowercase()) {
+                        "red" -> 15f
+                        "amber" -> 50f
+                        else -> 100f
+                    }
+                    val mainText = if (snapshot.pendingApprovals > 0) {
+                        "${snapshot.pendingApprovals} tap"
+                    } else {
+                        snapshot.shortText.ifBlank { shieldLabel }
+                    }
+                    RangedValueComplicationData.Builder(
+                        value = gaugeValue,
+                        min = 0f,
+                        max = 100f,
+                        contentDescription = description,
+                    )
+                        .setTitle(PlainComplicationText.Builder(shieldLabel).build())
+                        .setText(PlainComplicationText.Builder(mainText).build())
+                        .setMonochromaticImage(monoImage)
+                        .setTapAction(tapIntent)
+                        .build()
+                }
+            }
 
             ComplicationType.MONOCHROMATIC_IMAGE -> MonochromaticImageComplicationData.Builder(
                 monochromaticImage = monoImage,

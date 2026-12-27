@@ -57,6 +57,19 @@ class AcknowledgmentStore(
         }
     }
 
+    @Synchronized
+    fun clear() {
+        memoryCache.clear()
+        val dir = cacheDir ?: return
+        try {
+            dir.listFiles()?.forEach { file ->
+                if (file.extension == "wav" || file.extension == "etag") {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun cacheKey(server: ServerConfiguration, voiceId: String): String {
         val raw = "${server.wsUri}|$voiceId"
         return MessageDigest.getInstance("SHA-256")

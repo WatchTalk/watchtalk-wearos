@@ -28,10 +28,16 @@ import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.watchtalk.wear.AppContainer
 import com.watchtalk.wear.session.SessionController
+import com.watchtalk.wear.settings.ServerConfigResult
 import com.watchtalk.wear.settings.ServerRoute
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @Composable
-fun WatchTalkWearApp(container: AppContainer) {
+fun WatchTalkWearApp(
+    container: AppContainer,
+    pendingRoute: MutableStateFlow<String?>? = null,
+    pendingStartCall: MutableStateFlow<Boolean>? = null,
+) {
     MaterialTheme {
         val navController = rememberSwipeDismissableNavController()
         val phase by container.session.phase.collectAsState()
@@ -39,10 +45,21 @@ fun WatchTalkWearApp(container: AppContainer) {
         val transcript by container.session.transcript.collectAsState()
         val routeInfo by container.session.routeInfo.collectAsState()
         val stagedApproval by container.session.stagedApproval.collectAsState()
+        val stagedApprovals by container.session.stagedApprovals.collectAsState()
+        val decidingApprovalIds by container.session.decidingApprovalIds.collectAsState()
+        val approvalFeedback by container.session.approvalFeedback.collectAsState()
         val voicemails by container.voicemails.voicemails.collectAsState()
         val serverStatus by container.serverStatus.status.collectAsState()
         val activeRoute by container.settings.activeRoute.collectAsState()
         val settingsRevision by container.settings.revision.collectAsState()
+        val pairedUser by container.settings.pairedUser.collectAsState()
+        val complicationSnapshot by container.complicationStore.snapshot.collectAsState()
+        val requestedRoute by (pendingRoute?.collectAsState() ?: remember { mutableStateOf<String?>(null) })
+        val requestedStartCall by (pendingStartCall?.collectAsState() ?: remember { mutableStateOf(false) })
+
+        val isConfigured = remember(activeRoute, settingsRevision) {
+            container.settings.configuration() is ServerConfigResult.Success
+        }
 
         val context = LocalContext.current
         val lifecycleOwner = LocalLifecycleOwner.current
@@ -127,6 +144,24 @@ fun WatchTalkWearApp(container: AppContainer) {
             }
         }
 
+        // Deep-link from Tile / Assist / voice command.
+        LaunchedEffect(requestedRoute) {
+            val target = requestedRoute ?: return@LaunchedEffect
+            pendingRoute?.value = null
+            navController.navigate(target) {
+                launchSingleTop = true
+            }
+        }
+
+        LaunchedEffect(requestedStartCall) {
+            if (!requestedStartCall) return@LaunchedEffect
+            pendingStartCall?.value = false
+            val current = container.session.phase.value
+            if (current == SessionController.Phase.Idle || current is SessionController.Phase.Failed) {
+                startWithMicCheck(null)
+            }
+        }
+
         SwipeDismissableNavHost(
             navController = navController,
             startDestination = ROUTE_CALL,
@@ -142,14 +177,22 @@ fun WatchTalkWearApp(container: AppContainer) {
                         transcript = transcript,
                         routeInfo = routeInfo,
                         stagedApproval = stagedApproval,
+                        stagedApprovalQueueSize = stagedApprovals.size,
+                        isDecidingApproval = stagedApproval?.approvalId in decidingApprovalIds,
+                        approvalFeedback = approvalFeedback,
                         voicemailCount = voicemails.size,
                         serverStatus = serverStatus,
+                        pairedUser = pairedUser,
+                        complicationSnapshot = complicationSnapshot,
+                        isConfigured = isConfigured,
                         onStart = { startWithMicCheck(null) },
                         onEnd = { container.session.end() },
                         onToggleMute = { container.session.toggleMute() },
                         onApproveStaged = { id -> container.session.decideApproval(id, true) },
                         onRejectStaged = { id -> container.session.decideApproval(id, false) },
+                        onDismissPasskeyNotice = { id -> container.session.dismissPasskeyNotice(id) },
                         onOpenSettings = { navController.navigate(ROUTE_SETTINGS) },
+                        onOpenPairWatch = { navController.navigate(ROUTE_PAIR_WATCH) },
                         onOpenVoicemails = {
                             if (voicemails.size == 1) {
                                 navController.navigate("voicemail/${voicemails.first().id}")
@@ -169,6 +212,10 @@ fun WatchTalkWearApp(container: AppContainer) {
                     onOpenVoicePicker = { navController.navigate(ROUTE_VOICE_PICKER) },
                     onOpenTierPicker = { navController.navigate(ROUTE_TIER_PICKER) },
                     onOpenPairWatch = { navController.navigate(ROUTE_PAIR_WATCH) },
+                    onUnpairWatch = {
+                        container.unpairWatch()
+                        navController.popBackStack(ROUTE_CALL, inclusive = false)
+                    },
                 )
             }
 
@@ -176,7 +223,10 @@ fun WatchTalkWearApp(container: AppContainer) {
                 PairWatchScreen(
                     settings = container.settings,
                     api = container.api,
-                    onPaired = { navController.popBackStack() },
+                    onPaired = {
+                        container.onPaired()
+                        navController.popBackStack()
+                    },
                 )
             }
 
@@ -193,7 +243,10 @@ fun WatchTalkWearApp(container: AppContainer) {
                 RouteEditorScreen(
                     route = route,
                     settings = container.settings,
-                    onSaved = { navController.popBackStack() },
+                    onSaved = {
+                        container.complicationStore.refreshFromPrefs()
+                        navController.popBackStack()
+                    },
                 )
             }
 
@@ -236,5 +289,5 @@ private const val ROUTE_CALL = "call"
 private const val ROUTE_SETTINGS = "settings"
 private const val ROUTE_VOICE_PICKER = "voice_picker"
 private const val ROUTE_TIER_PICKER = "tier_picker"
-private const val ROUTE_PAIR_WATCH = "pair_watch"
+const val ROUTE_PAIR_WATCH = "pair_watch"
 private const val ROUTE_VOICEMAIL_LIST = "voicemail_list"

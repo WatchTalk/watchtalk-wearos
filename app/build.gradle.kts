@@ -127,6 +127,13 @@ dependencies {
     implementation(libs.androidx.wear.compose.navigation)
     implementation(libs.androidx.wear.input)
     implementation(libs.androidx.wear.complications)
+    implementation(libs.androidx.wear.ongoing)
+    implementation(libs.androidx.wear.tiles)
+    implementation(libs.androidx.wear.protolayout)
+    implementation(libs.androidx.wear.protolayout.material)
+    implementation(libs.androidx.wear.protolayout.expression)
+    implementation(libs.kotlinx.coroutines.guava)
+    implementation(libs.guava)
 
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
@@ -136,4 +143,5 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.androidx.wear.tiles.testing)
 }

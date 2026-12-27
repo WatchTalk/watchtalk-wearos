@@ -2,6 +2,7 @@ package com.watchtalk.wear
 
 import com.watchtalk.wear.audio.AudioEngining
 import com.watchtalk.wear.complication.ComplicationSnapshotStore
+import com.watchtalk.wear.haptics.WristHaptics
 import com.watchtalk.wear.network.AcknowledgmentDownload
 import com.watchtalk.wear.network.AgentSocketing
 import com.watchtalk.wear.network.ApiRequestException
@@ -651,6 +652,202 @@ class SettingsAndSessionTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun buildPairingUrlMeshParity() {
+        assertEquals(
+            "http://100.64.0.42:8765/pair",
+            ServerConfiguration.buildPairingUrl("ws://100.64.0.42:8765/ws"),
+        )
+        assertEquals(
+            "http://watch.tailnet.ts.net:8765/pair",
+            ServerConfiguration.buildPairingUrl("http://watch.tailnet.ts.net:8765"),
+        )
+        assertEquals(
+            "https://watch.tailnet.ts.net:8765/pair",
+            ServerConfiguration.buildPairingUrl("watch.tailnet.ts.net:8765"),
+        )
+        assertNull(ServerConfiguration.buildPairingUrl("http://evil.example.com:8765"))
+    }
+
+    @Test
+    fun fifoStagedApprovalQueueDuplicateTapExpiryAndHaptics() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val fakeSocket = FakeSocket()
+        val haptics = RecordingHaptics()
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        settings.save(
+            com.watchtalk.wear.settings.RouteDetails(
+                url = "wss://agent.example.com/ws",
+                token = "secret",
+            ),
+            ServerRoute.TAILNET,
+        )
+        var nowMs = 1_700_000_000_000L
+        val controller = SessionController(
+            scope = scope,
+            socket = fakeSocket,
+            audio = FakeAudioEngine(),
+            api = FakeApi(),
+            clientInfo = ClientInfo("WatchTalk", "0.3.0", "wearOS", "14", "Watch"),
+            voices = VoiceSettings(prefs),
+            audioCodecs = emptyList(),
+            configurationProvider = { settings.configuration() },
+            haptics = haptics,
+            clockMs = { nowMs },
+        )
+
+        controller.start()
+        runCurrent()
+        fakeSocket.emit(SocketEvent.Opened(isDirectNetwork = true))
+        runCurrent()
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.SessionReady(
+                    sessionId = "s-fifo",
+                    audio = AudioFormats.VERSION_1,
+                    resumeToken = "res-1",
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(1, haptics.connectedCount)
+
+        val appr1 = ServerMessage.ApprovalStaged(
+            approvalId = "appr-1",
+            kind = "delegate-work",
+            title = "First task",
+            voiceApprovable = true,
+        )
+        val appr2 = ServerMessage.ApprovalStaged(
+            approvalId = "appr-2",
+            kind = "delegate-work",
+            title = "Second task",
+            voiceApprovable = true,
+        )
+        fakeSocket.emit(SocketEvent.Control(appr1))
+        fakeSocket.emit(SocketEvent.Control(appr2))
+        runCurrent()
+
+        assertEquals(listOf("appr-1", "appr-2"), controller.stagedApprovals.value.map { it.approvalId })
+        assertEquals("appr-1", controller.stagedApproval.value?.approvalId)
+        assertEquals(listOf(true, true), haptics.stagedEvents)
+
+        // Rapid double-tap on appr-1 only sends one wire decision and locks the ID.
+        controller.decideApproval("appr-1", approved = true)
+        controller.decideApproval("appr-1", approved = true)
+        val decideFrames = fakeSocket.sentMessages.filterIsInstance<ClientMessage.ApprovalDecide>()
+        assertEquals(1, decideFrames.size)
+        assertEquals("appr-1", decideFrames.first().approvalId)
+        assertTrue("appr-1" in controller.decidingApprovalIds.value)
+        assertEquals(1, haptics.tapCount)
+
+        // Server confirms appr-1 -> pops head, promotes appr-2.
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalResult(
+                    approvalId = "appr-1",
+                    decision = "approved",
+                    ok = true,
+                    status = "approved",
+                )
+            )
+        )
+        runCurrent()
+        assertFalse("appr-1" in controller.decidingApprovalIds.value)
+        assertEquals(listOf("appr-2"), controller.stagedApprovals.value.map { it.approvalId })
+        assertEquals("appr-2", controller.stagedApproval.value?.approvalId)
+        assertEquals("Approved", controller.approvalFeedback.value)
+        assertEquals(listOf(true), haptics.resultEvents)
+
+        // Passkey-only approval never sends a wire decision and can be dismissed locally.
+        val phoneOnly = ServerMessage.ApprovalStaged(
+            approvalId = "appr-phone",
+            kind = "firewall-rule",
+            title = "Open WAN port",
+            voiceApprovable = false,
+        )
+        fakeSocket.emit(SocketEvent.Control(phoneOnly))
+        runCurrent()
+        assertEquals(listOf(true, true, false), haptics.stagedEvents)
+        controller.decideApproval("appr-phone", approved = true)
+        assertEquals(1, fakeSocket.sentMessages.filterIsInstance<ClientMessage.ApprovalDecide>().size)
+        controller.dismissPasskeyNotice("appr-phone")
+        assertEquals(listOf("appr-2"), controller.stagedApprovals.value.map { it.approvalId })
+
+        // Expired staged approval is pruned immediately.
+        val expiredIso = java.time.Instant.ofEpochMilli(nowMs - 5_000L).toString()
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalStaged(
+                    approvalId = "appr-expired",
+                    kind = "delegate-work",
+                    title = "Stale task",
+                    voiceApprovable = true,
+                    expiresAt = expiredIso,
+                )
+            )
+        )
+        runCurrent()
+        assertEquals(listOf("appr-2"), controller.stagedApprovals.value.map { it.approvalId })
+
+        controller.end()
+        runCurrent()
+        advanceTimeBy(SessionController.HANGUP_WAIT_MS + 50)
+        runCurrent()
+    }
+
+    @Test
+    fun reactiveComplicationSnapshotStoreSyncsOnSaveClearAndUnpair() {
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        val store = ComplicationSnapshotStore(prefs)
+        assertNull(store.snapshot.value)
+
+        val snap = ComplicationsSnapshot(
+            clusterShield = "amber",
+            pendingApprovals = 2,
+            nextCommitment = "K3s scrub 4pm",
+            shortText = "WARN",
+            tenantId = "josh",
+        )
+        store.save(snap)
+        assertEquals(snap, store.snapshot.value)
+
+        store.clear()
+        assertNull(store.snapshot.value)
+
+        store.save(snap)
+        assertEquals(snap, store.snapshot.value)
+        settings.unpair()
+        store.refreshFromPrefs()
+        assertNull(store.snapshot.value)
+    }
+}
+
+private class RecordingHaptics : WristHaptics {
+    var connectedCount = 0
+    val stagedEvents = mutableListOf<Boolean>()
+    var tapCount = 0
+    val resultEvents = mutableListOf<Boolean>()
+
+    override fun onCallConnected() {
+        connectedCount += 1
+    }
+
+    override fun onApprovalStaged(voiceApprovable: Boolean) {
+        stagedEvents += voiceApprovable
+    }
+
+    override fun onApprovalDecisionTap() {
+        tapCount += 1
+    }
+
+    override fun onApprovalResult(ok: Boolean) {
+        resultEvents += ok
     }
 }
 

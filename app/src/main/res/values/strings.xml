@@ -2,4 +2,6 @@
     <string name="app_name">WatchTalk</string>
     <string name="complication_label">WatchTalk</string>
     <string name="notification_channel_call">Active Voice Call</string>
+    <string name="tile_label">Eluvix Status</string>
+    <string name="tile_description">Cluster shield, pending approvals, next commitment, and 1-tap voice start</string>
 </resources>

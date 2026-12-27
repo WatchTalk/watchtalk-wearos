@@ -81,6 +81,9 @@ class ServerSettings(
     fun isConfigured(route: ServerRoute): Boolean =
         details(route).configuration(route) is ServerConfigResult.Success
 
+    fun hasAnyConfiguredRoute(): Boolean =
+        ServerRoute.entries.any { isConfigured(it) }
+
     fun configuration(): ServerConfigResult =
         details(_activeRoute.value).configuration(_activeRoute.value)
 

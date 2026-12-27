@@ -10,6 +10,8 @@ import com.watchtalk.wear.audio.AndroidCallAudioEngine
 import com.watchtalk.wear.audio.WavPlayer
 import com.watchtalk.wear.call.CallForegroundService
 import com.watchtalk.wear.complication.ComplicationSnapshotStore
+import com.watchtalk.wear.haptics.AndroidWristHaptics
+import com.watchtalk.wear.haptics.WristHaptics
 import com.watchtalk.wear.network.ComplicationsSnapshot
 import com.watchtalk.wear.network.OkHttpAgentSocket
 import com.watchtalk.wear.network.OkHttpWatchTalkApi
@@ -24,6 +26,7 @@ import com.watchtalk.wear.settings.ServerConfigResult
 import com.watchtalk.wear.settings.ServerSettings
 import com.watchtalk.wear.settings.SharedPreferencesStore
 import com.watchtalk.wear.settings.VoiceSettings
+import com.watchtalk.wear.tile.WatchTalkTileService
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,21 +56,40 @@ class AppContainer(context: Context) {
     val acknowledgments = AcknowledgmentStore(File(appContext.cacheDir, "acknowledgments"))
     val previewPlayer = WavPlayer()
     val complicationStore = ComplicationSnapshotStore(prefs)
+    val haptics: WristHaptics = AndroidWristHaptics(appContext)
 
-    /** Persists a fresh snapshot and nudges bound watch faces to re-render. */
+    /** Persists a fresh snapshot and nudges bound watch faces + Glance Tile to re-render. */
     private val onComplicationsUpdated: (ComplicationsSnapshot) -> Unit = { snapshot ->
         complicationStore.save(snapshot)
         ComplicationSnapshotStore.requestWatchFaceUpdate(appContext)
+        WatchTalkTileService.requestTileUpdate(appContext)
     }
 
-    /** Best-effort complications refresh, e.g. when a call returns to Idle. */
-    private fun refreshComplications() {
+    /** Best-effort complications refresh, e.g. when a call returns to Idle or after pairing. */
+    fun refreshComplications() {
         val config = (settings.configuration() as? ServerConfigResult.Success)?.config ?: return
         appScope.launch {
             runCatching { api.complications(config) }
                 .getOrNull()
                 ?.let(onComplicationsUpdated)
         }
+    }
+
+    /** Atomically removes pairing credentials, cached tenant data, and triggers watch-face + Tile redraw. */
+    fun unpairWatch() {
+        settings.unpair()
+        complicationStore.clear()
+        acknowledgments.clear()
+        ComplicationSnapshotStore.requestWatchFaceUpdate(appContext)
+        WatchTalkTileService.requestTileUpdate(appContext)
+    }
+
+    /** Refreshes server status, watch face, and Tile immediately after pairing succeeds. */
+    fun onPaired() {
+        complicationStore.refreshFromPrefs()
+        ComplicationSnapshotStore.requestWatchFaceUpdate(appContext)
+        WatchTalkTileService.requestTileUpdate(appContext)
+        appScope.launch { serverStatus.checkOnce() }
     }
 
     val clientInfo = ClientInfo(
@@ -100,14 +122,15 @@ class AppContainer(context: Context) {
             ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
         },
-        onCallServiceState = { phase, isMuted ->
-            CallForegroundService.syncWithPhase(appContext, phase, isMuted)
+        onCallServiceState = { phase, isMuted, staged ->
+            CallForegroundService.syncWithPhase(appContext, phase, isMuted, staged)
             if (phase == SessionController.Phase.Idle) {
                 voicemails.refresh()
                 refreshComplications()
             }
         },
         onComplicationsUpdated = onComplicationsUpdated,
+        haptics = haptics,
     )
 
     val serverStatus = ServerStatusController(

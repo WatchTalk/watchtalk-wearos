@@ -4,6 +4,8 @@ import com.watchtalk.wear.audio.AudioEngining
 import com.watchtalk.wear.audio.WavPlayer
 import com.watchtalk.wear.audio.WireOpusDecoder
 import com.watchtalk.wear.audio.WireOpusEncoder
+import com.watchtalk.wear.haptics.NoOpWristHaptics
+import com.watchtalk.wear.haptics.WristHaptics
 import com.watchtalk.wear.network.AgentSocketing
 import com.watchtalk.wear.network.ApiRequestException
 import com.watchtalk.wear.network.ComplicationsSnapshot
@@ -47,8 +49,9 @@ class SessionController(
     private val audioCodecs: List<String> = listOf(WireCodec.OPUS),
     private val configurationProvider: () -> ServerConfigResult,
     private val hasMicPermission: () -> Boolean = { true },
-    private val onCallServiceState: ((Phase, Boolean) -> Unit)? = null,
+    private val onCallServiceState: ((Phase, Boolean, ServerMessage.ApprovalStaged?) -> Unit)? = null,
     private val onComplicationsUpdated: ((ComplicationsSnapshot) -> Unit)? = null,
+    private val haptics: WristHaptics = NoOpWristHaptics,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     enum class Activity {
@@ -78,8 +81,17 @@ class SessionController(
     private val _routeInfo = MutableStateFlow<ServerMessage.AgentRoute?>(null)
     val routeInfo: StateFlow<ServerMessage.AgentRoute?> = _routeInfo.asStateFlow()
 
+    private val _stagedApprovals = MutableStateFlow<List<ServerMessage.ApprovalStaged>>(emptyList())
+    val stagedApprovals: StateFlow<List<ServerMessage.ApprovalStaged>> = _stagedApprovals.asStateFlow()
+
     private val _stagedApproval = MutableStateFlow<ServerMessage.ApprovalStaged?>(null)
     val stagedApproval: StateFlow<ServerMessage.ApprovalStaged?> = _stagedApproval.asStateFlow()
+
+    private val _decidingApprovalIds = MutableStateFlow<Set<String>>(emptySet())
+    val decidingApprovalIds: StateFlow<Set<String>> = _decidingApprovalIds.asStateFlow()
+
+    private val _approvalFeedback = MutableStateFlow<String?>(null)
+    val approvalFeedback: StateFlow<String?> = _approvalFeedback.asStateFlow()
 
     private var activeServer: ServerConfiguration? = null
     private var voicemailId: String? = null
@@ -111,6 +123,8 @@ class SessionController(
     private var reconnectWindowJob: Job? = null
     private var reconnectDelayJob: Job? = null
     private var hangupTimeoutJob: Job? = null
+    private var feedbackClearJob: Job? = null
+    private val decisionTimeoutJobs = mutableMapOf<String, Job>()
 
     init {
         socket.onEvent = { event ->
@@ -150,18 +164,78 @@ class SessionController(
         val next = !_isMuted.value
         _isMuted.value = next
         audio.isMuted = next
-        onCallServiceState?.invoke(_phase.value, next)
+        onCallServiceState?.invoke(_phase.value, next, _stagedApproval.value)
     }
 
     /**
-     * Sends the wearer's wrist decision for a staged approval (Phase 8).
-     * No-op outside an active call; the banner clears when the server's
-     * `approval.result` for this approval arrives.
+     * Sends the wearer's wrist decision for a staged approval (Phase 8.1).
+     * Refuses non-voice-approvable kinds client-side and suppresses duplicate rapid taps.
      */
     fun decideApproval(approvalId: String, approved: Boolean) {
         if (_phase.value !is Phase.Active) return
+        val item = _stagedApprovals.value.firstOrNull { it.approvalId == approvalId }
+        if (item != null && !item.voiceApprovable) return
+        if (approvalId in _decidingApprovalIds.value) return
+
         val decision = if (approved) "approved" else "rejected"
+        _decidingApprovalIds.value = _decidingApprovalIds.value + approvalId
+        decisionTimeoutJobs.remove(approvalId)?.cancel()
+        decisionTimeoutJobs[approvalId] = scope.launch {
+            delay(APPROVAL_DECISION_TIMEOUT_MS)
+            _decidingApprovalIds.value = _decidingApprovalIds.value - approvalId
+            decisionTimeoutJobs.remove(approvalId)
+        }
+        haptics.onApprovalDecisionTap()
         socket.send(ClientMessage.ApprovalDecide(approvalId = approvalId, decision = decision))
+    }
+
+    /**
+     * Dismisses a phone-only (`voiceApprovable == false`) notice locally on the wrist
+     * without sending a decision over the wire, revealing queued items behind it.
+     */
+    fun dismissPasskeyNotice(approvalId: String) {
+        val current = _stagedApprovals.value
+        val item = current.firstOrNull { it.approvalId == approvalId } ?: return
+        if (item.voiceApprovable) return
+        setStagedQueue(current.filterNot { it.approvalId == approvalId })
+    }
+
+    private fun isExpired(msg: ServerMessage.ApprovalStaged): Boolean {
+        val raw = msg.expiresAt?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val epochMs = runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
+            ?: return false
+        return epochMs <= clockMs()
+    }
+
+    private fun setStagedQueue(next: List<ServerMessage.ApprovalStaged>) {
+        val previousHead = _stagedApproval.value
+        _stagedApprovals.value = next
+        val nextHead = next.firstOrNull()
+        _stagedApproval.value = nextHead
+        if (previousHead != nextHead && _phase.value is Phase.Active) {
+            onCallServiceState?.invoke(_phase.value, _isMuted.value, nextHead)
+        }
+    }
+
+    private fun showApprovalFeedback(message: String) {
+        feedbackClearJob?.cancel()
+        _approvalFeedback.value = message
+        feedbackClearJob = scope.launch {
+            delay(APPROVAL_FEEDBACK_MS)
+            _approvalFeedback.value = null
+        }
+    }
+
+    private fun clearApprovalState() {
+        feedbackClearJob?.cancel()
+        feedbackClearJob = null
+        decisionTimeoutJobs.values.forEach { it.cancel() }
+        decisionTimeoutJobs.clear()
+        _decidingApprovalIds.value = emptySet()
+        _approvalFeedback.value = null
+        _stagedApprovals.value = emptyList()
+        _stagedApproval.value = null
     }
 
     fun end() {
@@ -361,7 +435,11 @@ class SessionController(
                 }
 
                 discardingAudio = false
+                val wasFreshStart = _phase.value !is Phase.Active
                 updatePhase(Phase.Active(Activity.LISTENING))
+                if (wasFreshStart) {
+                    haptics.onCallConnected()
+                }
             }
 
             ServerMessage.AgentSpeakingStarted -> {
@@ -398,12 +476,34 @@ class SessionController(
             }
 
             is ServerMessage.ApprovalStaged -> {
-                _stagedApproval.value = msg
+                val pruned = _stagedApprovals.value.filterNot { isExpired(it) }
+                if (isExpired(msg)) {
+                    setStagedQueue(pruned)
+                } else {
+                    val existingIdx = pruned.indexOfFirst { it.approvalId == msg.approvalId }
+                    if (existingIdx >= 0) {
+                        val updated = pruned.toMutableList()
+                        updated[existingIdx] = msg
+                        setStagedQueue(updated)
+                    } else {
+                        setStagedQueue(pruned + msg)
+                        haptics.onApprovalStaged(msg.voiceApprovable)
+                    }
+                }
             }
 
             is ServerMessage.ApprovalResult -> {
-                if (_stagedApproval.value?.approvalId == msg.approvalId) {
-                    _stagedApproval.value = null
+                decisionTimeoutJobs.remove(msg.approvalId)?.cancel()
+                _decidingApprovalIds.value = _decidingApprovalIds.value - msg.approvalId
+                haptics.onApprovalResult(msg.ok)
+                if (msg.ok) {
+                    setStagedQueue(_stagedApprovals.value.filterNot { it.approvalId == msg.approvalId })
+                    showApprovalFeedback(if (msg.decision == "rejected") "Rejected" else "Approved")
+                } else {
+                    if (msg.status == "not_found" || msg.status == "expired") {
+                        setStagedQueue(_stagedApprovals.value.filterNot { it.approvalId == msg.approvalId })
+                    }
+                    showApprovalFeedback(msg.message.ifBlank { "Approval failed" })
                 }
             }
 
@@ -549,7 +649,7 @@ class SessionController(
 
     private fun fail(failure: CallFailure, detail: String? = null) {
         cancelAllTimers()
-        _stagedApproval.value = null
+        clearApprovalState()
         audio.stop()
         socket.cancel()
         val server = activeServer
@@ -565,7 +665,7 @@ class SessionController(
         _isMuted.value = false
         _transcript.value = null
         _routeInfo.value = null
-        _stagedApproval.value = null
+        clearApprovalState()
         updatePhase(Phase.Idle)
         refreshAcknowledgmentAfterCall(server)
     }
@@ -581,7 +681,7 @@ class SessionController(
     private fun updatePhase(newPhase: Phase) {
         if (_phase.value == newPhase) return
         _phase.value = newPhase
-        onCallServiceState?.invoke(newPhase, _isMuted.value)
+        onCallServiceState?.invoke(newPhase, _isMuted.value, _stagedApproval.value)
     }
 
     private fun snapshotStats(): CallStats = CallStats(
@@ -601,7 +701,7 @@ class SessionController(
 
     private fun resetPerCallCounters() {
         _routeInfo.value = null
-        _stagedApproval.value = null
+        clearApprovalState()
         resumeInfo = null
         playedAcknowledgment = false
         playedOpening = false
@@ -642,6 +742,8 @@ class SessionController(
         const val SESSION_READY_TIMEOUT_MS = 12_000L
         const val HANGUP_WAIT_MS = 1_000L
         const val RECONNECT_WINDOW_MS = 20_000L
+        const val APPROVAL_DECISION_TIMEOUT_MS = 12_000L
+        const val APPROVAL_FEEDBACK_MS = 3_000L
         val RECONNECT_DELAYS_MS = longArrayOf(0L, 500L, 1_000L, 2_000L, 4_000L)
         const val MAX_INITIAL_CONNECT_ATTEMPTS = 2
     }

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -33,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.Chip
 import androidx.wear.compose.material.ChipDefaults
@@ -47,6 +49,8 @@ import androidx.wear.compose.material.SplitToggleChip
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.ToggleChip
+import androidx.wear.compose.material.dialog.Alert
+import androidx.wear.compose.material.dialog.Dialog
 import androidx.wear.input.RemoteInputIntentHelper
 import com.watchtalk.wear.BuildConfig
 import com.watchtalk.wear.audio.WavPlayer
@@ -71,6 +75,7 @@ fun SettingsScreen(
     onOpenVoicePicker: () -> Unit,
     onOpenTierPicker: () -> Unit = {},
     onOpenPairWatch: () -> Unit = {},
+    onUnpairWatch: () -> Unit = {},
 ) {
     val activeRoute by settings.activeRoute.collectAsState()
     val revision by settings.revision.collectAsState()
@@ -80,6 +85,10 @@ fun SettingsScreen(
     val selectedTier by voices.selectedTier.collectAsState()
     val eluvixCaps by voices.eluvixCapabilities.collectAsState()
     val listState = rememberScalingLazyListState()
+    var showUnpairDialog by remember { mutableStateOf(false) }
+    val hasCredentials = remember(pairedUser, revision) {
+        pairedUser != null || settings.hasAnyConfiguredRoute()
+    }
 
     val selectedVoiceName = remember(selectedVoiceId, catalog) {
         voices.selectedOption?.name ?: "Server default"
@@ -118,6 +127,19 @@ fun SettingsScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (hasCredentials) {
+                item {
+                    Chip(
+                        onClick = { showUnpairDialog = true },
+                        colors = ChipDefaults.primaryChipColors(
+                            backgroundColor = Color(0x33FF3B30),
+                            contentColor = Color(0xFFFF453A),
+                        ),
+                        label = { Text("Unpair Watch", color = Color(0xFFFF453A)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
 
             item {
@@ -183,6 +205,49 @@ fun SettingsScreen(
                         .padding(vertical = 6.dp),
                 )
             }
+        }
+    }
+
+    Dialog(
+        showDialog = showUnpairDialog,
+        onDismissRequest = { showUnpairDialog = false },
+    ) {
+        Alert(
+            title = {
+                Text(
+                    text = pairedUser?.let { "Unpair @$it?" } ?: "Clear watch credentials?",
+                    textAlign = TextAlign.Center,
+                )
+            },
+            negativeButton = {
+                Button(
+                    onClick = { showUnpairDialog = false },
+                    colors = ButtonDefaults.secondaryButtonColors(),
+                ) {
+                    Icon(imageVector = Icons.Default.Close, contentDescription = "Cancel")
+                }
+            },
+            positiveButton = {
+                Button(
+                    onClick = {
+                        showUnpairDialog = false
+                        onUnpairWatch()
+                    },
+                    colors = ButtonDefaults.primaryButtonColors(
+                        backgroundColor = Color(0xFFFF3B30),
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Icon(imageVector = Icons.Default.Check, contentDescription = "Confirm unpair")
+                }
+            },
+        ) {
+            Text(
+                text = "Removes tokens and clears watch-face status.",
+                textAlign = TextAlign.Center,
+                fontSize = 12.sp,
+                color = Color(0xFFCCCCCC),
+            )
         }
     }
 }
@@ -637,7 +702,7 @@ fun PairWatchScreen(
         val entered = results.getCharSequence(key)?.toString()?.trim().orEmpty()
         when (key) {
             FIELD_PAIR_GATEWAY -> gateway = entered
-            FIELD_PAIR_CODE -> code = entered.uppercase()
+            FIELD_PAIR_CODE -> code = entered.uppercase().replace(" ", "").replace("-", "")
         }
         errorMessage = null
     }
@@ -691,8 +756,13 @@ fun PairWatchScreen(
                     colors = ChipDefaults.secondaryChipColors(),
                     label = { Text("Code") },
                     secondaryLabel = {
+                        val formattedCode = if (code.length == 6) {
+                            "${code.take(3)}-${code.drop(3)}"
+                        } else {
+                            code.ifBlank { "XXX-XXX" }
+                        }
                         Text(
-                            text = code.ifBlank { "XXX-XXX" },
+                            text = formattedCode,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
