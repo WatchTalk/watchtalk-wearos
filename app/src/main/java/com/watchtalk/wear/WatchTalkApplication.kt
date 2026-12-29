@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Process
 import androidx.core.content.ContextCompat
 import com.watchtalk.wear.audio.AndroidCallAudioEngine
 import com.watchtalk.wear.audio.WavPlayer
@@ -28,14 +29,29 @@ import com.watchtalk.wear.settings.SharedPreferencesStore
 import com.watchtalk.wear.settings.VoiceSettings
 import com.watchtalk.wear.tile.WatchTalkTileService
 import java.io.File
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // Dedicated single-threaded high-priority dispatcher for SessionController so
+    // WebSocket control/audio framing stays strictly FIFO-ordered while pure-Java
+    // Concentus Opus decoding never blocks the UI Main Thread.
+    private val sessionDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            runnable.run()
+        }, "WatchTalk-Session").apply {
+            isDaemon = true
+        }
+    }.asCoroutineDispatcher()
+    val sessionScope = CoroutineScope(SupervisorJob() + sessionDispatcher)
 
     val prefs = SharedPreferencesStore(appContext)
     val secrets = KeystoreSecretStore(appContext)
@@ -60,9 +76,11 @@ class AppContainer(context: Context) {
 
     /** Persists a fresh snapshot and nudges bound watch faces + Glance Tile to re-render. */
     private val onComplicationsUpdated: (ComplicationsSnapshot) -> Unit = { snapshot ->
-        complicationStore.save(snapshot)
-        ComplicationSnapshotStore.requestWatchFaceUpdate(appContext)
-        WatchTalkTileService.requestTileUpdate(appContext)
+        appScope.launch(Dispatchers.Default) {
+            complicationStore.save(snapshot)
+            ComplicationSnapshotStore.requestWatchFaceUpdate(appContext)
+            WatchTalkTileService.requestTileUpdate(appContext)
+        }
     }
 
     /** Best-effort complications refresh, e.g. when a call returns to Idle or after pairing. */
@@ -110,7 +128,7 @@ class AppContainer(context: Context) {
     )
 
     val session: SessionController = SessionController(
-        scope = appScope,
+        scope = sessionScope,
         socket = OkHttpAgentSocket(appContext),
         audio = AndroidCallAudioEngine(appContext),
         api = api,
@@ -123,14 +141,19 @@ class AppContainer(context: Context) {
                 PackageManager.PERMISSION_GRANTED
         },
         onCallServiceState = { phase, isMuted, staged ->
-            CallForegroundService.syncWithPhase(appContext, phase, isMuted, staged)
+            appScope.launch(Dispatchers.Default) {
+                CallForegroundService.syncWithPhase(appContext, phase, isMuted, staged)
+            }
             if (phase == SessionController.Phase.Idle) {
-                voicemails.refresh()
-                refreshComplications()
+                appScope.launch {
+                    voicemails.refresh()
+                    refreshComplications()
+                }
             }
         },
         onComplicationsUpdated = onComplicationsUpdated,
         haptics = haptics,
+        audioStartContext = Dispatchers.IO,
     )
 
     val serverStatus = ServerStatusController(

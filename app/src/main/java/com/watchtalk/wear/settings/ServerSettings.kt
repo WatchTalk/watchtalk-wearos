@@ -71,6 +71,25 @@ class ServerSettings(
     private val _gatewayHost = MutableStateFlow(prefs.getString(KEY_GATEWAY_HOST).orEmpty())
     val gatewayHost: StateFlow<String> = _gatewayHost.asStateFlow()
 
+    private val _pendingPairingCode = MutableStateFlow<String?>(null)
+    val pendingPairingCode: StateFlow<String?> = _pendingPairingCode.asStateFlow()
+
+    fun setPendingPairingCode(rawCode: String?) {
+        val cleaned = rawCode
+            ?.uppercase()
+            ?.replace(" ", "")
+            ?.replace("-", "")
+            ?.filter { it.isLetterOrDigit() }
+            ?.takeIf { it.isNotEmpty() }
+        _pendingPairingCode.value = cleaned
+    }
+
+    fun consumePendingPairingCode(): String? {
+        val current = _pendingPairingCode.value
+        _pendingPairingCode.value = null
+        return current
+    }
+
     fun details(route: ServerRoute): RouteDetails = RouteDetails(
         url = prefs.getString(urlKey(route)).orEmpty(),
         token = secrets.secret(tokenKey(route)).orEmpty(),
@@ -86,6 +105,14 @@ class ServerSettings(
 
     fun configuration(): ServerConfigResult =
         details(_activeRoute.value).configuration(_activeRoute.value)
+
+    fun setGatewayHost(rawHost: String) {
+        val cleanHost = rawHost.trim().removePrefix("https://").removePrefix("http://").trimEnd('/')
+        if (cleanHost.isNotEmpty()) {
+            _gatewayHost.value = cleanHost
+            prefs.putString(KEY_GATEWAY_HOST, cleanHost)
+        }
+    }
 
     fun setActiveRoute(route: ServerRoute) {
         _activeRoute.value = route
@@ -119,6 +146,7 @@ class ServerSettings(
             store(RouteDetails(), route)
         }
         _pairedUser.value = null
+        _pendingPairingCode.value = null
         prefs.putString(KEY_PAIRED_USER, null)
         purgeComplicationSnapshot()
         _revision.value += 1
@@ -175,6 +203,7 @@ class ServerSettings(
         setActiveRoute(if (tailnetDetails != null) ServerRoute.TAILNET else ServerRoute.TUNNEL)
         val cleanUser = resp.userId.trim().ifEmpty { null }
         _pairedUser.value = cleanUser
+        _pendingPairingCode.value = null
         prefs.putString(KEY_PAIRED_USER, cleanUser)
         val cleanHost = rawHost.trim()
         if (cleanHost.isNotEmpty()) {
@@ -322,6 +351,7 @@ class VoiceSettings(
     }
 
     fun updateCatalog(newCatalog: VoiceCatalog?) {
+        if (_catalog.value == newCatalog) return
         _catalog.value = newCatalog
         if (newCatalog == null) {
             prefs.putString(KEY_CATALOG_VOICES, null)

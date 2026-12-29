@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="384dp"
+    android:height="384dp"
+    android:viewportWidth="384"
+    android:viewportHeight="384">
+    <!-- Pure OLED black circular tile canvas -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M192,0 A192,192 0 1,0 192,384 A192,192 0 1,0 192,0 Z" />
+    <!-- Subtle outer ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="6"
+        android:strokeAlpha="0.45"
+        android:pathData="M192,16 A176,176 0 1,0 192,368 A176,176 0 1,0 192,16 Z" />
+    <!-- Shield status dot -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M192,92 A14,14 0 1,0 192,120 A14,14 0 1,0 192,92 Z" />
+    <!-- Central talk pill -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M112,172 L272,172 A36,36 0 0,1 272,244 L112,244 A36,36 0 0,1 112,172 Z" />
+    <!-- Minimal microphone glyph inside pill -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M184,188 L200,188 A8,8 0 0,1 208,196 L208,212 A8,8 0 0,1 200,220 L184,220 A8,8 0 0,1 176,212 L176,196 A8,8 0 0,1 184,188 Z" />
+    <!-- Bottom status bar placeholder -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.22"
+        android:pathData="M132,282 L252,282 A10,10 0 0,1 252,302 L132,302 A10,10 0 0,1 132,282 Z" />
+</vector>

@@ -164,6 +164,7 @@ class SettingsAndSessionTest {
         // Agent speaks, sends PCM frame, then playback.clear arrives on barge-in.
         fakeSocket.emit(SocketEvent.Control(ServerMessage.AgentSpeakingStarted))
         runCurrent()
+        assertEquals(1, fakeAudio.beginTurnCount)
         assertEquals(
             SessionController.Phase.Active(SessionController.Activity.AGENT_SPEAKING),
             controller.phase.value
@@ -174,6 +175,17 @@ class SettingsAndSessionTest {
         runCurrent()
         assertEquals(1, fakeAudio.enqueuedFrames)
 
+        fakeSocket.emit(SocketEvent.Control(ServerMessage.AgentSpeakingStopped("done")))
+        runCurrent()
+        assertEquals(1, fakeAudio.endTurnCount)
+        assertEquals(
+            SessionController.Phase.Active(SessionController.Activity.LISTENING),
+            controller.phase.value
+        )
+
+        fakeSocket.emit(SocketEvent.Control(ServerMessage.AgentSpeakingStarted))
+        runCurrent()
+        assertEquals(2, fakeAudio.beginTurnCount)
         fakeSocket.emit(SocketEvent.Control(ServerMessage.PlaybackClear))
         runCurrent()
         assertEquals(1, fakeAudio.clearCount)
@@ -826,6 +838,95 @@ class SettingsAndSessionTest {
         store.refreshFromPrefs()
         assertNull(store.snapshot.value)
     }
+
+    @Test
+    fun preReadySpeechFramesAreBufferedAndFlushedInOrderAfterSessionReady() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val fakeSocket = FakeSocket()
+        val fakeAudio = FakeAudioEngine()
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        settings.save(
+            com.watchtalk.wear.settings.RouteDetails(
+                url = "wss://agent.example.com/ws",
+                token = "secret",
+            ),
+            ServerRoute.TAILNET,
+        )
+
+        val controller = SessionController(
+            scope = scope,
+            socket = fakeSocket,
+            audio = fakeAudio,
+            api = FakeApi(),
+            clientInfo = ClientInfo("WatchTalk", "0.3.0", "wearOS", "17", "Pixel Watch 2"),
+            voices = VoiceSettings(prefs),
+            audioCodecs = emptyList(), // raw PCM16LE assertions
+            configurationProvider = { settings.configuration() },
+        )
+
+        controller.start()
+        runCurrent()
+        assertEquals(SessionController.Phase.Connecting, controller.phase.value)
+
+        // Leading silence (echo-guarded) before speech is ignored.
+        fakeAudio.onUplinkFrame?.invoke(ByteArray(640))
+        // User speaks immediately after greeting while WebSocket is still connecting.
+        val early1 = ByteArray(640) { 1 }
+        val early2 = ByteArray(640) { 2 }
+        fakeAudio.onUplinkFrame?.invoke(early1)
+        fakeAudio.onUplinkFrame?.invoke(early2)
+        assertTrue(fakeSocket.sentAudio.isEmpty())
+
+        fakeSocket.emit(SocketEvent.Opened(isDirectNetwork = true))
+        runCurrent()
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.SessionReady(
+                    sessionId = "s-pre",
+                    audio = AudioFormats.VERSION_1,
+                    resumeToken = "res-pre",
+                )
+            )
+        )
+        runCurrent()
+
+        val live = ByteArray(640) { 3 }
+        fakeAudio.onUplinkFrame?.invoke(live)
+        assertEquals(3, fakeSocket.sentAudio.size)
+        assertEquals(1.toByte(), fakeSocket.sentAudio[0][0])
+        assertEquals(2.toByte(), fakeSocket.sentAudio[1][0])
+        assertEquals(3.toByte(), fakeSocket.sentAudio[2][0])
+    }
+
+    @Test
+    fun pendingPairingCodeNormalizesConsumesAndClearsOnApplyOrUnpair() {
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        assertNull(settings.pendingPairingCode.value)
+
+        settings.setPendingPairingCode(" ab3-x9k ")
+        assertEquals("AB3X9K", settings.pendingPairingCode.value)
+        assertEquals("AB3X9K", settings.consumePendingPairingCode())
+        assertNull(settings.pendingPairingCode.value)
+        assertNull(settings.consumePendingPairingCode())
+
+        settings.setPendingPairingCode("zz1-22p")
+        settings.applyPairing(
+            PairingRedeemResponse(
+                userId = "josh",
+                token = "watch-bearer-token-value-1234567890",
+                tailnetUrl = "wss://watch.eluvix.com/ws",
+            ),
+            rawHost = "watch.eluvix.com",
+        )
+        assertNull(settings.pendingPairingCode.value)
+
+        settings.setPendingPairingCode("mm4-88q")
+        settings.unpair()
+        assertNull(settings.pendingPairingCode.value)
+    }
 }
 
 private class RecordingHaptics : WristHaptics {
@@ -886,6 +987,8 @@ private class FakeAudioEngine : AudioEngining {
     override var isMuted: Boolean = false
     var enqueuedFrames = 0
     var clearCount = 0
+    var beginTurnCount = 0
+    var endTurnCount = 0
 
     override fun start(): Boolean {
         isRunning = true
@@ -904,6 +1007,14 @@ private class FakeAudioEngine : AudioEngining {
 
     override fun clearPlayback() {
         clearCount += 1
+    }
+
+    override fun beginAgentTurn() {
+        beginTurnCount += 1
+    }
+
+    override fun endAgentTurn() {
+        endTurnCount += 1
     }
 }
 

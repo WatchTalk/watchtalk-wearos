@@ -685,13 +685,44 @@ fun PairWatchScreen(
     api: WatchTalkApiClient,
     onPaired: () -> Unit,
 ) {
-    var gateway by remember { mutableStateOf(settings.gatewayHost.value.ifBlank { "watch.axonwall.com" }) }
+    var gateway by remember { mutableStateOf(settings.gatewayHost.value.ifBlank { "watch.eluvix.com" }) }
     var code by remember { mutableStateOf("") }
     var pairing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pendingField by remember { mutableStateOf<String?>(null) }
+    val incomingCode by settings.pendingPairingCode.collectAsState()
     val scope = rememberCoroutineScope()
     val listState = rememberScalingLazyListState()
+
+    LaunchedEffect(incomingCode) {
+        val next = incomingCode ?: return@LaunchedEffect
+        if (pairing) return@LaunchedEffect
+        val consumed = settings.consumePendingPairingCode() ?: return@LaunchedEffect
+        val targetGateway = settings.gatewayHost.value.ifBlank { gateway }.ifBlank { "watch.eluvix.com" }
+        gateway = targetGateway
+        code = consumed
+        pairing = true
+        errorMessage = null
+        try {
+            val resp = api.redeemPairing(
+                gatewayHostOrUrl = targetGateway,
+                code = consumed,
+                deviceModel = android.os.Build.MODEL ?: "Wear OS Watch",
+            )
+            val err = settings.applyPairing(resp, targetGateway)
+            if (err != null) {
+                errorMessage = err.message
+            } else {
+                onPaired()
+            }
+        } catch (e: ApiRequestException) {
+            errorMessage = e.userMessage(loadingList = false)
+        } catch (_: Exception) {
+            errorMessage = "Pairing failed"
+        } finally {
+            pairing = false
+        }
+    }
 
     val remoteInputLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),

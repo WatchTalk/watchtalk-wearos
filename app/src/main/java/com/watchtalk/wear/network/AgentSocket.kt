@@ -62,6 +62,7 @@ class OkHttpAgentSocket(
         val directNetwork = findDirectWatchNetwork()
         val directClient = directNetwork?.let { net ->
             baseClient.newBuilder()
+                .connectTimeout(DIRECT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .socketFactory(net.socketFactory)
                 .dns(
                     object : okhttp3.Dns {
@@ -223,6 +224,8 @@ class OkHttpAgentSocket(
     }
 
     companion object {
+        const val DIRECT_CONNECT_TIMEOUT_MS = 2_200L
+
         fun defaultWebSocketClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)

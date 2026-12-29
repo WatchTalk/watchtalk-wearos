@@ -14,3 +14,10 @@
 -keepclasseswithmembers class com.watchtalk.wear.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# Concentus pure-Java Opus codec & OkHttp platform warnings
+-keep class io.github.jaredmdobson.concentus.** { *; }
+-dontwarn okhttp3.internal.platform.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

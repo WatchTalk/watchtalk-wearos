@@ -50,11 +50,13 @@ class CallForegroundService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_END_CALL -> {
+                lastSyncedState = null
                 (application as? WatchTalkApplication)?.container?.session?.end()
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_STOP -> {
+                lastSyncedState = null
                 releaseLocks()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -77,32 +79,17 @@ class CallForegroundService : Service() {
             approvalVoiceOk = approvalVoiceOk,
         )
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                )
-            } else {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                )
-            }
-        } catch (_: Exception) {
-            try {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                )
-            } catch (_: Exception) {}
-        }
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+        } catch (_: Exception) {}
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        lastSyncedState = null
         releaseLocks()
         super.onDestroy()
     }
@@ -255,6 +242,17 @@ class CallForegroundService : Service() {
         const val EXTRA_APPROVAL_TITLE = "approval_title"
         const val EXTRA_APPROVAL_VOICE_OK = "approval_voice_ok"
 
+        private data class SyncedNotificationState(
+            val statusText: String,
+            val isMuted: Boolean,
+            val approvalId: String?,
+            val approvalTitle: String?,
+            val approvalVoiceOk: Boolean,
+        )
+
+        @Volatile
+        private var lastSyncedState: SyncedNotificationState? = null
+
         fun syncWithPhase(
             context: Context,
             phase: SessionController.Phase,
@@ -266,8 +264,8 @@ class CallForegroundService : Service() {
                 SessionController.Phase.Starting -> "Starting…"
                 SessionController.Phase.Connecting -> "Connecting…"
                 is SessionController.Phase.Active -> when (phase.activity) {
-                    SessionController.Activity.LISTENING -> "Listening"
-                    SessionController.Activity.AGENT_SPEAKING -> "Agent speaking"
+                    SessionController.Activity.LISTENING,
+                    SessionController.Activity.AGENT_SPEAKING -> "Voice call active"
                     SessionController.Activity.RECONNECTING -> "Reconnecting…"
                 }
                 SessionController.Phase.Idle,
@@ -277,6 +275,16 @@ class CallForegroundService : Service() {
 
             try {
                 if (statusText != null) {
+                    val nextState = SyncedNotificationState(
+                        statusText = statusText,
+                        isMuted = isMuted,
+                        approvalId = stagedApproval?.approvalId,
+                        approvalTitle = stagedApproval?.title,
+                        approvalVoiceOk = stagedApproval?.voiceApprovable ?: false,
+                    )
+                    if (nextState == lastSyncedState) return
+                    lastSyncedState = nextState
+
                     val intent = Intent(appCtx, CallForegroundService::class.java)
                         .putExtra(EXTRA_STATUS, statusText)
                         .putExtra(EXTRA_MUTED, isMuted)
@@ -287,6 +295,8 @@ class CallForegroundService : Service() {
                     }
                     appCtx.startForegroundService(intent)
                 } else {
+                    if (lastSyncedState == null) return
+                    lastSyncedState = null
                     appCtx.stopService(Intent(appCtx, CallForegroundService::class.java))
                 }
             } catch (_: Exception) {}

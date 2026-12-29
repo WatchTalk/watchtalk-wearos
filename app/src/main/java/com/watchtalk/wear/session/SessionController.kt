@@ -19,12 +19,15 @@ import com.watchtalk.wear.protocol.ClientInfo
 import com.watchtalk.wear.protocol.ClientMessage
 import com.watchtalk.wear.protocol.ResumeInfo
 import com.watchtalk.wear.protocol.ServerMessage
+import com.watchtalk.wear.protocol.WavParser
 import com.watchtalk.wear.protocol.WireAudioFormat
 import com.watchtalk.wear.protocol.WireCodec
 import com.watchtalk.wear.protocol.WireProtocol
 import com.watchtalk.wear.settings.ServerConfigResult
 import com.watchtalk.wear.settings.ServerConfiguration
 import com.watchtalk.wear.settings.VoiceSettings
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * WatchTalk call state machine (SPEC §4.3–4.5, §5, §6).
@@ -53,6 +57,7 @@ class SessionController(
     private val onComplicationsUpdated: ((ComplicationsSnapshot) -> Unit)? = null,
     private val haptics: WristHaptics = NoOpWristHaptics,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val audioStartContext: CoroutineContext = EmptyCoroutineContext,
 ) {
     enum class Activity {
         LISTENING,
@@ -93,14 +98,16 @@ class SessionController(
     private val _approvalFeedback = MutableStateFlow<String?>(null)
     val approvalFeedback: StateFlow<String?> = _approvalFeedback.asStateFlow()
 
-    private var activeServer: ServerConfiguration? = null
-    private var voicemailId: String? = null
-    private var resumeInfo: ResumeInfo? = null
-    private var playedAcknowledgment = false
-    private var playedOpening = false
-    private var discardingAudio = false
-    private var uplinkEncoder: WireOpusEncoder? = null
-    private var downlinkDecoder: WireOpusDecoder? = null
+    @Volatile private var activeServer: ServerConfiguration? = null
+    @Volatile private var voicemailId: String? = null
+    @Volatile private var resumeInfo: ResumeInfo? = null
+    @Volatile private var playedAcknowledgment = false
+    @Volatile private var playedOpening = false
+    @Volatile private var discardingAudio = false
+    @Volatile private var uplinkEncoder: WireOpusEncoder? = null
+    @Volatile private var downlinkDecoder: WireOpusDecoder? = null
+    private val preReadyPcmQueue = java.util.concurrent.ArrayBlockingQueue<ByteArray>(200)
+    @Volatile private var preReadySpeechSeen = false
     private var connectAttempts = 0
     private var reconnectAttempts = 0
 
@@ -118,13 +125,13 @@ class SessionController(
     private var clears = 0
     private var netDirect = false
 
-    private var openTimeoutJob: Job? = null
-    private var readyTimeoutJob: Job? = null
-    private var reconnectWindowJob: Job? = null
-    private var reconnectDelayJob: Job? = null
-    private var hangupTimeoutJob: Job? = null
-    private var feedbackClearJob: Job? = null
-    private val decisionTimeoutJobs = mutableMapOf<String, Job>()
+    @Volatile private var openTimeoutJob: Job? = null
+    @Volatile private var readyTimeoutJob: Job? = null
+    @Volatile private var reconnectWindowJob: Job? = null
+    @Volatile private var reconnectDelayJob: Job? = null
+    @Volatile private var hangupTimeoutJob: Job? = null
+    @Volatile private var feedbackClearJob: Job? = null
+    private val decisionTimeoutJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     init {
         socket.onEvent = { event ->
@@ -164,6 +171,10 @@ class SessionController(
         val next = !_isMuted.value
         _isMuted.value = next
         audio.isMuted = next
+        if (next) {
+            preReadyPcmQueue.clear()
+            preReadySpeechSeen = false
+        }
         onCallServiceState?.invoke(_phase.value, next, _stagedApproval.value)
     }
 
@@ -244,6 +255,9 @@ class SessionController(
             else -> Unit
         }
         cancelAllTimers()
+        preReadyPcmQueue.clear()
+        preReadySpeechSeen = false
+        releaseCodecs()
         updatePhase(Phase.Ending)
         audio.stop()
 
@@ -292,16 +306,59 @@ class SessionController(
 
         updatePhase(Phase.Starting)
 
-        if (!audio.start()) {
-            fail(CallFailure.AUDIO_UNAVAILABLE)
-            return
-        }
-
         scope.launch {
-            playOpeningOrAcknowledgment(server, callbackVoicemailId)
             if (_phase.value != Phase.Starting) return@launch
-            updatePhase(Phase.Connecting)
-            openSocketAttempt()
+            if (callbackVoicemailId == null) {
+                val ackWav = acknowledgments.cachedWav(server, voices.effectiveVoiceId())
+                    ?.takeIf { WavParser.parse(it) != null }
+                playedAcknowledgment = ackWav != null
+                updatePhase(Phase.Connecting)
+                // Start the WebSocket handshake in parallel with audio HAL initialization.
+                openSocketAttempt()
+                val started = withContext(audioStartContext) { audio.start() }
+                if (!started) {
+                    if (_phase.value == Phase.Connecting || _phase.value == Phase.Starting || _phase.value is Phase.Active) {
+                        fail(CallFailure.AUDIO_UNAVAILABLE)
+                    }
+                    return@launch
+                }
+                if (_phase.value == Phase.Idle || _phase.value == Phase.Ending || _phase.value is Phase.Failed) {
+                    audio.stop()
+                    return@launch
+                }
+                if (ackWav != null && audio.enqueueWavClip(ackWav)) {
+                    acknowledgmentMs = (clockMs() - callStartedAtMs).toInt().coerceAtLeast(0)
+                }
+                prewarmCodecsIfNeeded()
+            } else {
+                val started = withContext(audioStartContext) { audio.start() }
+                if (!started) {
+                    if (_phase.value == Phase.Starting) {
+                        fail(CallFailure.AUDIO_UNAVAILABLE)
+                    }
+                    return@launch
+                }
+                if (_phase.value != Phase.Starting) {
+                    audio.stop()
+                    return@launch
+                }
+                playOpeningOrAcknowledgment(server, callbackVoicemailId)
+                if (_phase.value != Phase.Starting) return@launch
+                updatePhase(Phase.Connecting)
+                openSocketAttempt()
+                prewarmCodecsIfNeeded()
+            }
+        }
+    }
+
+    private fun prewarmCodecsIfNeeded() {
+        if (WireCodec.OPUS in audioCodecs) {
+            if (uplinkEncoder == null) {
+                uplinkEncoder = WireOpusEncoder(WireAudioFormat.UPLINK.sampleRate)
+            }
+            if (downlinkDecoder == null) {
+                downlinkDecoder = WireOpusDecoder(WireAudioFormat.DOWNLINK.sampleRate)
+            }
         }
     }
 
@@ -424,13 +481,29 @@ class SessionController(
                 }
 
                 uplinkEncoder = if (msg.audio.uplink.encoding == WireCodec.OPUS) {
-                    WireOpusEncoder(msg.audio.uplink.sampleRate)
+                    val existing = uplinkEncoder
+                    if (existing != null && existing.sampleRate == msg.audio.uplink.sampleRate) {
+                        if (msg.resumed) existing.reset()
+                        existing
+                    } else {
+                        existing?.close()
+                        WireOpusEncoder(msg.audio.uplink.sampleRate)
+                    }
                 } else {
+                    uplinkEncoder?.close()
                     null
                 }
                 downlinkDecoder = if (msg.audio.downlink.encoding == WireCodec.OPUS) {
-                    WireOpusDecoder(msg.audio.downlink.sampleRate)
+                    val existing = downlinkDecoder
+                    if (existing != null && existing.sampleRate == msg.audio.downlink.sampleRate) {
+                        if (msg.resumed) existing.reset()
+                        existing
+                    } else {
+                        existing?.close()
+                        WireOpusDecoder(msg.audio.downlink.sampleRate)
+                    }
                 } else {
+                    downlinkDecoder?.close()
                     null
                 }
 
@@ -446,12 +519,14 @@ class SessionController(
                 if (_phase.value is Phase.Active) {
                     discardingAudio = false
                     agentTurns += 1
+                    audio.beginAgentTurn()
                     updatePhase(Phase.Active(Activity.AGENT_SPEAKING))
                 }
             }
 
             is ServerMessage.AgentSpeakingStopped -> {
                 if (_phase.value is Phase.Active) {
+                    audio.endAgentTurn()
                     updatePhase(Phase.Active(Activity.LISTENING))
                 }
             }
@@ -460,6 +535,7 @@ class SessionController(
                 clears += 1
                 discardingAudio = true
                 audio.clearPlayback()
+                downlinkDecoder?.reset()
                 if (_phase.value == Phase.Active(Activity.AGENT_SPEAKING)) {
                     updatePhase(Phase.Active(Activity.LISTENING))
                 }
@@ -549,10 +625,42 @@ class SessionController(
     }
 
     private fun handleUplinkPcm(pcm16kMono: ByteArray) {
+        if (_isMuted.value) return
         val currentPhase = _phase.value
-        if (currentPhase !is Phase.Active || currentPhase.activity == Activity.RECONNECTING || _isMuted.value) {
+        if (currentPhase == Phase.Starting || currentPhase == Phase.Connecting) {
+            if (!preReadySpeechSeen) {
+                var hasSignal = false
+                for (b in pcm16kMono) {
+                    if (b.toInt() != 0) {
+                        hasSignal = true
+                        break
+                    }
+                }
+                if (!hasSignal) return
+                preReadySpeechSeen = true
+            }
+            val copy = pcm16kMono.copyOf()
+            if (!preReadyPcmQueue.offer(copy)) {
+                preReadyPcmQueue.poll()
+                preReadyPcmQueue.offer(copy)
+            }
             return
         }
+        if (currentPhase !is Phase.Active || currentPhase.activity == Activity.RECONNECTING) {
+            return
+        }
+        drainPreReadyUplink()
+        sendEncodedUplink(pcm16kMono)
+    }
+
+    private fun drainPreReadyUplink() {
+        while (true) {
+            val early = preReadyPcmQueue.poll() ?: break
+            sendEncodedUplink(early)
+        }
+    }
+
+    private fun sendEncodedUplink(pcm16kMono: ByteArray) {
         val encoder = uplinkEncoder
         if (encoder != null) {
             for (packet in encoder.encode(pcm16kMono)) {
@@ -647,8 +755,18 @@ class SessionController(
         fail(CallFailure.SERVER_UNREACHABLE, detail)
     }
 
+    private fun releaseCodecs() {
+        uplinkEncoder?.close()
+        uplinkEncoder = null
+        downlinkDecoder?.close()
+        downlinkDecoder = null
+    }
+
     private fun fail(failure: CallFailure, detail: String? = null) {
         cancelAllTimers()
+        preReadyPcmQueue.clear()
+        preReadySpeechSeen = false
+        releaseCodecs()
         clearApprovalState()
         audio.stop()
         socket.cancel()
@@ -706,8 +824,9 @@ class SessionController(
         playedAcknowledgment = false
         playedOpening = false
         discardingAudio = false
-        uplinkEncoder = null
-        downlinkDecoder = null
+        preReadyPcmQueue.clear()
+        preReadySpeechSeen = false
+        releaseCodecs()
         connectAttempts = 0
         reconnectAttempts = 0
         readyMs = null
@@ -738,7 +857,7 @@ class SessionController(
     }
 
     companion object {
-        const val SOCKET_OPEN_TIMEOUT_MS = 5_000L
+        const val SOCKET_OPEN_TIMEOUT_MS = 7_500L
         const val SESSION_READY_TIMEOUT_MS = 12_000L
         const val HANGUP_WAIT_MS = 1_000L
         const val RECONNECT_WINDOW_MS = 20_000L

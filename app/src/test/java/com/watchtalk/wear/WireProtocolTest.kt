@@ -306,5 +306,20 @@ class WireProtocolTest {
         val decoded24k = decoder.decode(packets.first())
         assertNotNull(decoded24k)
         assertEquals(480 * 2, decoded24k!!.size) // 20 ms @ 24 kHz mono PCM16LE
+
+        // Split & double-chunk streaming accumulation + decoder reset
+        assertTrue(encoder.encode(pcm.copyOfRange(0, 320)).isEmpty())
+        val fromSecondHalf = encoder.encode(pcm.copyOfRange(320, 640))
+        assertEquals(1, fromSecondHalf.size)
+        val fromDouble = encoder.encode(pcm + pcm)
+        assertEquals(2, fromDouble.size)
+
+        decoder.reset()
+        val afterReset = decoder.decode(fromDouble.first())
+        assertNotNull(afterReset)
+        assertEquals(480 * 2, afterReset!!.size)
+
+        encoder.reset()
+        assertEquals(1, encoder.encode(pcm).size)
     }
 }

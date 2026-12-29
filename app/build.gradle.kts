@@ -77,7 +77,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (System.getenv("GITHUB_REF_TYPE") == "tag" && !hasReleaseKeystore) {
+                throw GradleException("Release tag build requires WEAROS_KEYSTORE_PATH / PASSWORD / ALIAS / KEY_PASSWORD secrets.")
+            }
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
@@ -117,6 +121,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

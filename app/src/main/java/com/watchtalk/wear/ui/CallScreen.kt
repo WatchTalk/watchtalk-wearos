@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -153,7 +154,7 @@ fun CallScreen(
                                 Text(
                                     text = phase.detail,
                                     color = WatchSubtle,
-                                    fontSize = 10.sp,
+                                    fontSize = 12.sp,
                                     textAlign = TextAlign.Center,
                                     maxLines = 1,
                                 )
@@ -252,7 +253,7 @@ private fun PairWatchPrimaryChip(onClick: () -> Unit) {
         ),
         modifier = Modifier
             .fillMaxWidth(0.9f)
-            .height(44.dp),
+            .heightIn(min = 48.dp),
         label = {
             Text(
                 text = "Pair Pixel Watch",
@@ -303,7 +304,7 @@ private fun IdleEluvixHudCard(
             Text(
                 text = "@$handle",
                 color = Color.White,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -318,7 +319,7 @@ private fun IdleEluvixHudCard(
                     Text(
                         text = "$pending tap",
                         color = WatchOrange,
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -330,7 +331,7 @@ private fun IdleEluvixHudCard(
             Text(
                 text = next,
                 color = WatchSubtle,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -351,7 +352,7 @@ private fun VoicemailBanner(
         colors = ChipDefaults.secondaryChipColors(),
         modifier = Modifier
             .fillMaxWidth(0.88f)
-            .height(34.dp),
+            .heightIn(min = 48.dp),
         icon = {
             Icon(
                 imageVector = Icons.Default.Email,
@@ -380,7 +381,7 @@ private fun StartCallChip(onClick: () -> Unit) {
         ),
         modifier = Modifier
             .fillMaxWidth(0.82f)
-            .height(44.dp),
+            .heightIn(min = 48.dp),
         icon = {
             Icon(
                 imageVector = Icons.Default.Call,
@@ -419,7 +420,7 @@ private fun MuteCallButton(
     ) {
         Text(
             text = if (isMuted) "Unmute" else "Mute",
-            fontSize = 10.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
         )
     }
@@ -508,14 +509,14 @@ private fun ActiveCallIndicator(
             Text(
                 text = "Muted",
                 color = WatchOrange,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
             )
         } else if (!transcript.isNullOrBlank()) {
             Text(
                 text = transcript,
                 color = WatchSubtle,
-                fontSize = 11.sp,
+                fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -599,7 +600,7 @@ private fun StagedApprovalBanner(
             Text(
                 text = "1 of $queueSize",
                 color = WatchSubtle,
-                fontSize = 9.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -622,7 +623,7 @@ private fun StagedApprovalBanner(
         }
         Text(
             text = stagedApproval.title,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -630,8 +631,8 @@ private fun StagedApprovalBanner(
             modifier = Modifier.fillMaxWidth(),
         )
         if (stagedApproval.voiceApprovable) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Chip(
@@ -642,13 +643,13 @@ private fun StagedApprovalBanner(
                         contentColor = Color.Black,
                     ),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(30.dp),
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     label = {
                         Text(
                             text = if (isDeciding) "Sending…" else "Approve",
                             color = Color.Black,
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -659,13 +660,13 @@ private fun StagedApprovalBanner(
                     onClick = onReject,
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(30.dp),
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     label = {
                         Text(
                             text = "Reject",
                             color = Color.White,
-                            fontSize = 10.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                         )
@@ -676,12 +677,14 @@ private fun StagedApprovalBanner(
             Chip(
                 onClick = onDismissPasskey,
                 colors = ChipDefaults.secondaryChipColors(),
-                modifier = Modifier.height(28.dp),
+                modifier = Modifier
+                    .fillMaxWidth(0.85f)
+                    .heightIn(min = 48.dp),
                 label = {
                     Text(
                         text = "Dismiss",
                         color = WatchSubtle,
-                        fontSize = 10.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                     )
@@ -721,7 +724,7 @@ fun ServerStatusRow(status: ServerStatusController.Status) {
         Text(
             text = label,
             color = WatchSubtle,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

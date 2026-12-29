@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -19,6 +20,7 @@ class MainActivity : ComponentActivity() {
     private val pendingStartCall = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         val appContainer = (application as WatchTalkApplication).container
 
@@ -53,6 +55,21 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
+        val data = intent?.data
+        if (data != null && data.scheme == "watchtalk" && data.host == "pair") {
+            val host = data.getQueryParameter("host")?.trim().orEmpty()
+            val rawCode = data.getQueryParameter("code")
+                ?: data.fragment?.takeIf { it.startsWith("code=") }?.removePrefix("code=")
+            val appContainer = (application as WatchTalkApplication).container
+            if (host.isNotEmpty()) {
+                appContainer.settings.setGatewayHost(host)
+            }
+            if (!rawCode.isNullOrBlank()) {
+                appContainer.settings.setPendingPairingCode(rawCode)
+            }
+            pendingRoute.value = ROUTE_PAIR_WATCH
+            return
+        }
         val action = intent?.getStringExtra(EXTRA_TILE_ACTION) ?: intent?.action ?: return
         when (action) {
             ACTION_OPEN_PAIRING -> pendingRoute.value = ROUTE_PAIR_WATCH

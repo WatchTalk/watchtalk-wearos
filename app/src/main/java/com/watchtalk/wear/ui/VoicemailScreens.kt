@@ -218,7 +218,7 @@ fun VoicemailDetailScreen(
                         Button(
                             onClick = { controller.deleteCurrent(onDeleted) },
                             colors = ButtonDefaults.secondaryButtonColors(),
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
@@ -235,7 +235,7 @@ fun VoicemailDetailScreen(
                                 backgroundColor = Color(0xFF34C759),
                                 contentColor = Color.Black,
                             ),
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Call,
