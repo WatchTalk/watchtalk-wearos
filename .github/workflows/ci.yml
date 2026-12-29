@@ -31,7 +31,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Run Lint, Unit Tests, and Debug APK Build
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug --stacktrace
+        run: ./gradlew lintDebug testDebugUnitTest assembleDebug bundleRelease --stacktrace
 
       - name: Upload Unit Test Reports
         if: always()
@@ -46,3 +46,9 @@ jobs:
         with:
           name: watchtalk-wearos-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload Release Wear OS AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: watchtalk-wearos-release-aab
+          path: app/build/outputs/bundle/release/app-release.aab
