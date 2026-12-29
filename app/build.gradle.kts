@@ -52,6 +52,11 @@ android {
         versionCode = gitCommitCount
         versionName = appVersionName
 
+        ndk {
+            // Play Store: 64-bit only
+            abiFilters += listOf("arm64-v8a")
+        }
+
         buildConfigField("String", "PREFILL_SERVER_URL", localServerValue("WATCHTALK_SERVER_URL"))
         buildConfigField("String", "PREFILL_SERVER_TOKEN", localServerValue("WATCHTALK_SERVER_TOKEN"))
         buildConfigField("String", "PREFILL_TUNNEL_URL", localServerValue("WATCHTALK_TUNNEL_URL"))
