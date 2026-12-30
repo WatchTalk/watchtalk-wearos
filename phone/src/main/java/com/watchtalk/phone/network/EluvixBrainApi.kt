@@ -114,7 +114,8 @@ class EluvixBrainApi(
 
     suspend fun decideApproval(baseUrl: String, token: String, id: String, decision: String) = withContext(Dispatchers.IO) {
         val body = buildJsonObject { put("decision", decision) }.toString()
-        postJson(baseUrl, "/api/v1/approvals/$id/decide", token, body)
+        val encodedId = java.net.URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+        postJson(baseUrl, "/api/v1/approvals/$encodedId/decide", token, body)
     }
 
     suspend fun listWorkOrders(baseUrl: String, token: String): List<BrainWorkOrder> = withContext(Dispatchers.IO) {

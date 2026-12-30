@@ -47,7 +47,7 @@ Java_com_watchtalk_wear_audio_NativeOpus_encoderEncode(
     }
     const jsize pcmByteLen = frameSamples * 2;
     const jsize srcLen = (*env)->GetArrayLength(env, pcmS16Le);
-    if (pcmOffset + pcmByteLen > srcLen) {
+    if (pcmByteLen > srcLen || pcmOffset > srcLen - pcmByteLen) {
         return OPUS_BAD_ARG;
     }
     jsize outLen = (*env)->GetArrayLength(env, outPacket);

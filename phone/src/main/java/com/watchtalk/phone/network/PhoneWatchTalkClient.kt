@@ -123,7 +123,7 @@ class PhoneWatchTalkRestClient(
         withContext(Dispatchers.IO) {
             val base = PhoneWireProtocol.buildHttpBase(gatewayHostOrUrl)
             val req = Request.Builder()
-                .url("$base/voices/$voiceId/acknowledgment")
+                .url("$base/voices/${java.net.URLEncoder.encode(voiceId, "UTF-8").replace("+", "%20")}/acknowledgment")
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()

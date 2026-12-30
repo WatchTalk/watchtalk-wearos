@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -332,8 +333,9 @@ fun EluvixPhoneApp(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Dismiss",
                                 modifier = Modifier
-                                    .size(16.dp)
-                                    .padding(start = 4.dp),
+                                    .size(20.dp)
+                                    .padding(start = 4.dp)
+                                    .clickable { statusBanner = "" },
                             )
                         }
                     }
