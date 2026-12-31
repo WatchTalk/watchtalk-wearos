@@ -101,7 +101,7 @@ class CallForegroundService : Service() {
             val pm = getSystemService(PowerManager::class.java)
             wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchTalk:ActiveCall")?.apply {
                 setReferenceCounted(false)
-                acquire(60 * 60 * 1000L)
+                acquire(10 * 60 * 1000L)
             }
         }
         if (wifiLock == null) {
@@ -190,7 +190,7 @@ class CallForegroundService : Service() {
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .addAction(0, if (isMuted) "Unmute" else "Mute", muteIntent)
             .addAction(0, "End", endIntent)
 

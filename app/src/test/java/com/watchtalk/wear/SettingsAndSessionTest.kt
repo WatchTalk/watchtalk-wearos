@@ -668,14 +668,9 @@ class SettingsAndSessionTest {
 
     @Test
     fun buildPairingUrlMeshParity() {
-        assertEquals(
-            "http://100.64.0.42:8765/pair",
-            ServerConfiguration.buildPairingUrl("ws://100.64.0.42:8765/ws"),
-        )
-        assertEquals(
-            "http://watch.tailnet.ts.net:8765/pair",
-            ServerConfiguration.buildPairingUrl("http://watch.tailnet.ts.net:8765"),
-        )
+        // Cleartext to mesh/CGNAT suffixes is refused (audit H2).
+        assertNull(ServerConfiguration.buildPairingUrl("ws://100.64.0.42:8765/ws"))
+        assertNull(ServerConfiguration.buildPairingUrl("http://watch.tailnet.ts.net:8765"))
         assertEquals(
             "https://watch.tailnet.ts.net:8765/pair",
             ServerConfiguration.buildPairingUrl("watch.tailnet.ts.net:8765"),
@@ -805,6 +800,102 @@ class SettingsAndSessionTest {
         )
         runCurrent()
         assertEquals(listOf("appr-2"), controller.stagedApprovals.value.map { it.approvalId })
+
+        controller.end()
+        runCurrent()
+        advanceTimeBy(SessionController.HANGUP_WAIT_MS + 50)
+        runCurrent()
+    }
+
+    @Test
+    fun passkeyApprovalCanBeRejectedFromWristAndFailedSendUnlocks() = runTest {
+        val scope = TestScope(StandardTestDispatcher(testScheduler))
+        val fakeSocket = FakeSocket()
+        val prefs = InMemoryPreferencesStore()
+        val settings = ServerSettings(prefs, InMemorySecretStore())
+        settings.save(
+            com.watchtalk.wear.settings.RouteDetails(
+                url = "wss://agent.example.com/ws",
+                token = "tok",
+            ),
+            ServerRoute.TAILNET,
+        )
+        val controller = SessionController(
+            scope = scope,
+            socket = fakeSocket,
+            audio = FakeAudioEngine(),
+            api = FakeApi(),
+            clientInfo = ClientInfo("WatchTalk", "0.3.0", "wearOS", "14", "Watch"),
+            voices = VoiceSettings(prefs),
+            audioCodecs = emptyList(),
+            configurationProvider = { settings.configuration() },
+        )
+        controller.start()
+        runCurrent()
+        fakeSocket.emit(SocketEvent.Opened(isDirectNetwork = true))
+        runCurrent()
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.SessionReady(
+                    sessionId = "s-reject",
+                    audio = AudioFormats.VERSION_1,
+                    resumeToken = "res-1",
+                )
+            )
+        )
+        runCurrent()
+
+        // Unknown id: no blind wire decision.
+        controller.decideApproval("appr-ghost", approved = true)
+        assertTrue(fakeSocket.sentMessages.filterIsInstance<ClientMessage.ApprovalDecide>().isEmpty())
+
+        // Passkey-only kind: approve refused, reject sent (brain needs
+        // no passkey for a rejection).
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalStaged(
+                    approvalId = "appr-phone",
+                    kind = "firewall-rule",
+                    title = "Open WAN port",
+                    voiceApprovable = false,
+                )
+            )
+        )
+        runCurrent()
+        controller.decideApproval("appr-phone", approved = true)
+        assertTrue(fakeSocket.sentMessages.filterIsInstance<ClientMessage.ApprovalDecide>().isEmpty())
+        controller.decideApproval("appr-phone", approved = false)
+        val reject = fakeSocket.sentMessages.filterIsInstance<ClientMessage.ApprovalDecide>().single()
+        assertEquals("appr-phone", reject.approvalId)
+        assertEquals("rejected", reject.decision)
+
+        // Failed socket send: deciding lock rolls back, feedback shown.
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalResult(
+                    approvalId = "appr-phone",
+                    decision = "rejected",
+                    ok = true,
+                    status = "rejected",
+                )
+            )
+        )
+        runCurrent()
+        fakeSocket.emit(
+            SocketEvent.Control(
+                ServerMessage.ApprovalStaged(
+                    approvalId = "appr-2",
+                    kind = "delegate-work",
+                    title = "Second task",
+                    voiceApprovable = true,
+                )
+            )
+        )
+        runCurrent()
+        fakeSocket.failSends = true
+        controller.decideApproval("appr-2", approved = true)
+        assertFalse("appr-2" in controller.decidingApprovalIds.value)
+        assertEquals("Not sent - check connection", controller.approvalFeedback.value)
 
         controller.end()
         runCurrent()
@@ -955,6 +1046,7 @@ private class RecordingHaptics : WristHaptics {
 private class FakeSocket : AgentSocketing {
     override var onEvent: ((SocketEvent) -> Unit)? = null
     var openCount = 0
+    var failSends = false
     val sentMessages = mutableListOf<ClientMessage>()
     val sentAudio = mutableListOf<ByteArray>()
 
@@ -963,6 +1055,7 @@ private class FakeSocket : AgentSocketing {
     }
 
     override fun send(message: ClientMessage): Boolean {
+        if (failSends) return false
         sentMessages += message
         return true
     }

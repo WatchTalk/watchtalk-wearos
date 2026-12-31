@@ -118,7 +118,7 @@ object WavParser {
             offset = bodyStart + padded
         }
 
-        if (audioFormat != 1 || channels < 1 || sampleRate <= 0 || bitsPerSample != 16 || dataOffset < 0 || dataSize <= 0) {
+        if (audioFormat != 1 || channels !in 1..2 || sampleRate !in 8_000..48_000 || bitsPerSample != 16 || dataOffset < 0 || dataSize <= 0) {
             return null
         }
 

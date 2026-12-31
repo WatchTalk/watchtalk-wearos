@@ -194,12 +194,13 @@ class ServerSettings(
         // Pairing (possibly to a different tenant) invalidates any cached
         // complication snapshot from the previous tenant.
         purgeComplicationSnapshot()
-        if (tailnetDetails != null) {
-            store(tailnetDetails, ServerRoute.TAILNET)
-        }
-        if (tunnelDetails != null) {
-            store(tunnelDetails, ServerRoute.TUNNEL)
-        }
+        // A re-pair replaces both routes: a route absent from the new
+        // response is cleared, never left holding the previous tenant's
+        // credentials.
+        if (tailnetDetails != null) store(tailnetDetails, ServerRoute.TAILNET)
+        else store(RouteDetails(), ServerRoute.TAILNET)
+        if (tunnelDetails != null) store(tunnelDetails, ServerRoute.TUNNEL)
+        else store(RouteDetails(), ServerRoute.TUNNEL)
         setActiveRoute(if (tailnetDetails != null) ServerRoute.TAILNET else ServerRoute.TUNNEL)
         val cleanUser = resp.userId.trim().ifEmpty { null }
         _pairedUser.value = cleanUser

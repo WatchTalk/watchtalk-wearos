@@ -158,7 +158,7 @@ internal fun buildEluvixTileLayout(
         .build()
 
     val primaryLabelText = if (isPaired) {
-        "Eluvix${pairedUser?.takeIf { it.isNotBlank() }?.let { " · @$it" }.orEmpty()}"
+        "Eluvix" // no tenant identity on a public tile surface
     } else {
         "WatchTalk · Eluvix"
     }

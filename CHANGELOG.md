@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Wave 4.1 audit fix-all + wrist approvals: tile/Assist/voice intents only
+  open the app (mic starts on an in-app tap only, `FLAG_SECURE`); cleartext
+  mesh/CGNAT suffixes refused in URL validation and the debug network
+  security config (loopback only, `wss://`/`https://` elsewhere; userinfo,
+  query and fragment rejected, pairing URL strips credentials); prefill
+  secrets are debug-build only and release `BuildConfig` is empty; release
+  builds never debug-sign (unsigned without a keystore, tag builds already
+  require one upstream).
+- Voice-approvable approval kinds are allowlisted client-side and decisions
+  require a queued, unexpired item; passkey-required approvals can be
+  rejected from the wrist (Reject chip beside Dismiss), unknown ids send
+  nothing, and a failed socket send unlocks the banner with feedback.
+- Redirects disabled on both OkHttp clients; 16 MB response cap, approval
+  queue cap 20, 64 KB binary-frame cap, WAV size/duration/sample-rate caps;
+  re-pair clears an absent route's old credentials; notification visibility
+  private and the tile no longer shows the paired user; `SecretStore` binds
+  ciphertext to the key name (AAD, legacy values re-encrypted) and surfaces
+  write failures; `CHANGE_NETWORK_STATE` removed; call wakelock 10 minutes.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

@@ -183,9 +183,12 @@ data class ServerConfiguration(
 
         fun isAllowed(uri: URI): Boolean {
             val host = uri.host?.takeIf { it.isNotBlank() } ?: return false
+            if (uri.userInfo != null || uri.query != null || uri.fragment != null) return false
             return when (uri.scheme?.lowercase()) {
                 "wss" -> true
-                "ws" -> host.lowercase() in ALLOWED_WS_LOOPBACKS || isMeshHost(host)
+                // Cleartext only to loopback/emulator: *.ts.net/*.mesh/*.local
+                // suffixes and CGNAT are not proof of a private path.
+                "ws" -> host.lowercase() in ALLOWED_WS_LOOPBACKS
                 else -> false
             }
         }
@@ -204,16 +207,13 @@ data class ServerConfiguration(
             }
             val parsed = candidate.toHttpUrlOrNull() ?: return null
             val scheme = parsed.scheme.lowercase()
-            if (scheme == "http" &&
-                parsed.host.lowercase() !in ALLOWED_WS_LOOPBACKS &&
-                !isMeshHost(parsed.host)
-            ) {
+            if (scheme == "http" && parsed.host.lowercase() !in ALLOWED_WS_LOOPBACKS) {
                 return null
             }
             if (scheme != "https" && scheme != "http") {
                 return null
             }
-            var base = parsed.newBuilder().query(null).fragment(null).build().toString().trimEnd('/')
+            var base = parsed.newBuilder().username("").password("").query(null).fragment(null).build().toString().trimEnd('/')
             for (suffix in listOf("/ws", "/pair")) {
                 if (base.endsWith(suffix)) {
                     base = base.removeSuffix(suffix)

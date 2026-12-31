@@ -73,7 +73,9 @@ data class PairingRedeemResponse(
     @SerialName("tunnel_url") val tunnelUrl: String? = null,
     @SerialName("access_client_id") val accessClientId: String? = null,
     @SerialName("access_client_secret") val accessClientSecret: String? = null,
-)
+) {
+    override fun toString(): String = "PairingRedeemResponse(<redacted>)"
+}
 
 @Serializable
 private data class WaitingVoicemailsResponse(
@@ -321,7 +323,18 @@ class OkHttpWatchTalkApi(
         withContext(Dispatchers.IO) {
             try {
                 client.newCall(request).execute().use { response ->
-                    val bodyBytes = response.body?.bytes() ?: ByteArray(0)
+                    val bodyBytes = response.body?.let { body ->
+                        val source = body.source()
+                        val buffer = okio.Buffer()
+                        var total = 0L
+                        while (true) {
+                            val read = source.read(buffer, 64 * 1024L)
+                            if (read == -1L) break
+                            total += read
+                            if (total > MAX_RESPONSE_BYTES) throw ApiRequestException.InvalidResponse()
+                        }
+                        buffer.readByteArray()
+                    } ?: ByteArray(0)
                     val lowerHeaders = buildMap {
                         for (i in 0 until response.headers.size) {
                             put(response.headers.name(i).lowercase(), response.headers.value(i))
@@ -341,7 +354,12 @@ class OkHttpWatchTalkApi(
     }
 
     companion object {
+        const val MAX_RESPONSE_BYTES = 16L * 1024 * 1024
+
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            // Never follow redirects with credential headers / pairing body.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)

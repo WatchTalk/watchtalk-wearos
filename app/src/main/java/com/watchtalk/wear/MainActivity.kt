@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val appContainer = (application as WatchTalkApplication).container
 
         lifecycleScope.launch {
@@ -73,10 +74,13 @@ class MainActivity : ComponentActivity() {
         val action = intent?.getStringExtra(EXTRA_TILE_ACTION) ?: intent?.action ?: return
         when (action) {
             ACTION_OPEN_PAIRING -> pendingRoute.value = ROUTE_PAIR_WATCH
+            // Externally triggerable intents (tile extra, Assist, voice
+            // command) only open the app: any foreground app can forge
+            // them, so the mic starts only on an in-app tap.
             ACTION_START_CALL,
             Intent.ACTION_ASSIST,
             "android.intent.action.VOICE_COMMAND",
-            -> pendingStartCall.value = true
+            -> Unit
         }
     }
 

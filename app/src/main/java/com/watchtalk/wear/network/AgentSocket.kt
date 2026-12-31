@@ -141,7 +141,7 @@ class OkHttpAgentSocket(
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                     if (currentToken !== token) return
-                    onEvent?.invoke(SocketEvent.Audio(bytes.toByteArray()))
+                    if (bytes.size <= 64 * 1024) onEvent?.invoke(SocketEvent.Audio(bytes.toByteArray()))
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -227,6 +227,8 @@ class OkHttpAgentSocket(
         const val DIRECT_CONNECT_TIMEOUT_MS = 2_200L
 
         fun defaultWebSocketClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(10, TimeUnit.SECONDS)
