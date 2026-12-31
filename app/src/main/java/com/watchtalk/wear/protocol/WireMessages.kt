@@ -9,10 +9,10 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-@Serializable
 /** Kinds a wrist tap may approve; everything else needs a passkey. */
 val VOICE_APPROVABLE_KINDS = setOf("file-issue", "run-report", "delegate-work", "reminder-complete")
 
+@Serializable
 data class AudioFormatDescriptor(
     val encoding: String,
     @SerialName("sample_rate") val sampleRate: Int,
