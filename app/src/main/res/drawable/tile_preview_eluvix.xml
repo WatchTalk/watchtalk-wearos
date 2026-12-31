@@ -11,25 +11,71 @@
     <!-- Subtle outer ring -->
     <path
         android:fillColor="#00000000"
-        android:strokeColor="#22C55E"
-        android:strokeWidth="6"
-        android:strokeAlpha="0.45"
-        android:pathData="M192,16 A176,176 0 1,0 192,368 A176,176 0 1,0 192,16 Z" />
-    <!-- Shield status dot -->
+        android:strokeColor="#34C759"
+        android:strokeWidth="4"
+        android:strokeAlpha="0.35"
+        android:pathData="M192,10 A182,182 0 1,0 192,374 A182,182 0 1,0 192,10 Z" />
+    <!-- Top PrimaryLayout label row: shield dot + handle pill representation -->
     <path
-        android:fillColor="#22C55E"
-        android:pathData="M192,92 A14,14 0 1,0 192,120 A14,14 0 1,0 192,92 Z" />
-    <!-- Central talk pill -->
-    <path
-        android:fillColor="#22C55E"
-        android:pathData="M112,172 L272,172 A36,36 0 0,1 272,244 L112,244 A36,36 0 0,1 112,172 Z" />
-    <!-- Minimal microphone glyph inside pill -->
-    <path
-        android:fillColor="#000000"
-        android:pathData="M184,188 L200,188 A8,8 0 0,1 208,196 L208,212 A8,8 0 0,1 200,220 L184,220 A8,8 0 0,1 176,212 L176,196 A8,8 0 0,1 184,188 Z" />
-    <!-- Bottom status bar placeholder -->
+        android:fillColor="#34C759"
+        android:pathData="M138,76 A8,8 0 1,0 138,92 A8,8 0 1,0 138,76 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:fillAlpha="0.22"
-        android:pathData="M132,282 L252,282 A10,10 0 0,1 252,302 L132,302 A10,10 0 0,1 132,282 Z" />
+        android:fillAlpha="0.88"
+        android:pathData="M156,77 L252,77 A7,7 0 0,1 252,91 L156,91 A7,7 0 0,1 156,77 Z" />
+    <!-- Center content: Shield GREEN headline card -->
+    <path
+        android:fillColor="#34C759"
+        android:fillAlpha="0.16"
+        android:pathData="M78,128 L306,128 A22,22 0 0,1 328,150 L328,206 A22,22 0 0,1 306,228 L78,228 A22,22 0 0,1 56,206 L56,150 A22,22 0 0,1 78,128 Z" />
+    <!-- Shield glyph inside card -->
+    <path
+        android:fillColor="#34C759"
+        android:pathData="M98,154 L120,144 L142,154 L142,174 C142,190 132,202 120,208 C108,202 98,190 98,174 Z" />
+    <!-- Shield checkmark -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M111,176 L118,183 L130,169" />
+    <!-- Two text line indicators inside status card -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillAlpha="0.95"
+        android:pathData="M160,156 L284,156 A7,7 0 0,1 284,170 L160,170 A7,7 0 0,1 160,156 Z" />
+    <path
+        android:fillColor="#34C759"
+        android:fillAlpha="0.88"
+        android:pathData="M160,182 L248,182 A6,6 0 0,1 248,194 L160,194 A6,6 0 0,1 160,182 Z" />
+    <!-- Pending approval indicator pill -->
+    <path
+        android:fillColor="#FF9500"
+        android:fillAlpha="0.24"
+        android:pathData="M126,244 L258,244 A11,11 0 0,1 258,266 L126,266 A11,11 0 0,1 126,244 Z" />
+    <path
+        android:fillColor="#FF9500"
+        android:pathData="M144,249 A6,6 0 1,0 144,261 A6,6 0 1,0 144,249 Z" />
+    <path
+        android:fillColor="#FF9500"
+        android:fillAlpha="0.92"
+        android:pathData="M158,251 L240,251 A4,4 0 0,1 240,259 L158,259 A4,4 0 0,1 158,251 Z" />
+    <!-- Bottom PrimaryLayout CompactChip: Talk action pill -->
+    <path
+        android:fillColor="#34C759"
+        android:pathData="M114,292 L270,292 A24,24 0 0,1 270,340 L114,340 A24,24 0 0,1 114,292 Z" />
+    <!-- Microphone icon inside Talk chip -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M154,304 L162,304 A4,4 0 0,1 166,308 L166,317 A4,4 0 0,1 162,321 L154,321 A4,4 0 0,1 150,317 L150,308 A4,4 0 0,1 154,304 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2.5"
+        android:pathData="M146,315 C146,323 151,326 158,326 C165,326 170,323 170,315" />
+    <!-- "Talk" label bar -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M182,309 L232,309 A7,7 0 0,1 232,323 L182,323 A7,7 0 0,1 182,309 Z" />
 </vector>

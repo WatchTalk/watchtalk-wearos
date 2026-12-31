@@ -17,14 +17,25 @@ val gitCommitCount: Int = try {
     1
 }
 
+val keystorePath = System.getenv("PHONE_KEYSTORE_PATH")?.takeIf { it.isNotBlank() && File(it).isFile }
+    ?: System.getenv("WEAROS_KEYSTORE_PATH")?.takeIf { it.isNotBlank() && File(it).isFile }
+val keystorePassword = System.getenv("PHONE_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("WEAROS_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val keyAliasValue = System.getenv("PHONE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("WEAROS_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val keyPasswordValue = System.getenv("PHONE_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: System.getenv("WEAROS_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val hasReleaseKeystore =
+    keystorePath != null && keystorePassword != null && keyAliasValue != null && keyPasswordValue != null
+
 android {
     namespace = "com.watchtalk.phone"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.watchtalk.phone"
         minSdk = 28
-        targetSdk = 35
+        targetSdk = 36
         versionCode = gitCommitCount
         versionName = appVersionName
     }
@@ -36,10 +47,32 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = File(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
+            if (System.getenv("GITHUB_REF_TYPE") == "tag" && !hasReleaseKeystore) {
+                throw GradleException("Release tag build requires WEAROS_KEYSTORE_* (or PHONE_KEYSTORE_*) secrets.")
+            }
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

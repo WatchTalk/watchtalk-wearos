@@ -42,7 +42,7 @@ build_abi() {
   "$CMAKE_BIN" -S "$SRC_DIR" -B "$BUILD_DIR" -G "Unix Makefiles" \
     -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN" \
     -DANDROID_ABI="$ABI" \
-    -DANDROID_PLATFORM=android-30 \
+    -DANDROID_PLATFORM=android-28 \
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=OFF \
     -DOPUS_BUILD_TESTING=OFF \
@@ -64,9 +64,9 @@ build_abi() {
   echo "Built $OUT_SO ($(stat -c%s "$OUT_SO") bytes)"
 }
 
-build_abi "armeabi-v7a" "armv7a-linux-androideabi30-clang" -DANDROID_ARM_NEON=ON
-build_abi "arm64-v8a" "aarch64-linux-android30-clang"
-build_abi "x86_64" "x86_64-linux-android30-clang"
+build_abi "armeabi-v7a" "armv7a-linux-androideabi28-clang" -DANDROID_ARM_NEON=ON
+build_abi "arm64-v8a" "aarch64-linux-android28-clang"
+build_abi "x86_64" "x86_64-linux-android28-clang"
 
 echo "=== Verifying JNI exports for armeabi-v7a ==="
 "$LLVM_BIN/llvm-nm" -D --defined-only "$OUT_BASE/armeabi-v7a/libwatchtalk_opus.so" | grep NativeOpus

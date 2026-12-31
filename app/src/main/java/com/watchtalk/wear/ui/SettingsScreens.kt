@@ -633,7 +633,7 @@ fun TierPickerScreen(
                     Text(
                         text = statusMessage!!,
                         color = Color(0xFF8E8E93),
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -807,7 +807,7 @@ fun PairWatchScreen(
                     Text(
                         text = errorMessage!!,
                         color = Color(0xFFFF3B30),
-                        fontSize = 11.sp,
+                        fontSize = 12.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
                             .fillMaxWidth()

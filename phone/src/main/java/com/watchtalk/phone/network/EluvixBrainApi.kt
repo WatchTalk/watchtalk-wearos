@@ -2,6 +2,7 @@ package com.watchtalk.phone.network
 
 import com.watchtalk.phone.protocol.ComplicationsSnapshot
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -112,9 +113,28 @@ class EluvixBrainApi(
         }.orEmpty()
     }
 
+    suspend fun redeemAuthCode(baseUrl: String, code: String): String = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trimEnd('/')
+        val body = buildJsonObject { put("code", code.trim()) }.toString()
+        val req = Request.Builder()
+            .url("$cleanBase/api/v1/auth/mobile/redeem")
+            .post(body.toRequestBody(jsonMedia))
+            .build()
+        client.newCall(req).execute().use { res ->
+            val raw = res.body?.string().orEmpty()
+            if (!res.isSuccessful) {
+                throw IOException("Auth code redeem failed (${res.code}): ${raw.take(180)}")
+            }
+            val obj = json.parseToJsonElement(raw).jsonObject
+            obj["token"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?: throw IOException("Missing token in auth code redeem response")
+        }
+    }
+
     suspend fun decideApproval(baseUrl: String, token: String, id: String, decision: String) = withContext(Dispatchers.IO) {
+        val encodedId = URLEncoder.encode(id, "UTF-8")
         val body = buildJsonObject { put("decision", decision) }.toString()
-        postJson(baseUrl, "/api/v1/approvals/$id/decide", token, body)
+        postJson(baseUrl, "/api/v1/approvals/$encodedId/decide", token, body)
     }
 
     suspend fun listWorkOrders(baseUrl: String, token: String): List<BrainWorkOrder> = withContext(Dispatchers.IO) {

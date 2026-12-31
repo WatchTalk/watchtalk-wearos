@@ -110,12 +110,14 @@ object PhoneWireProtocol {
         val fragment = parseKv(uri.rawFragment)
         return when (uri.host?.lowercase()) {
             "auth" -> {
-                val token = (fragment["token"] ?: query["token"])?.trim().orEmpty()
-                if (token.isEmpty()) return null
+                val code = (fragment["code"] ?: query["code"])?.trim().orEmpty()
+                val legacyToken = if (code.isEmpty()) (fragment["token"] ?: query["token"])?.trim().orEmpty() else ""
+                if (code.isEmpty() && legacyToken.isEmpty()) return null
                 EluvixDeepLink.Auth(
                     brainUrl = query["brain"]?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() },
                     watchHost = query["watch"]?.trim()?.let(::normalizeGatewayHost)?.takeIf { it.isNotEmpty() },
-                    token = token,
+                    code = code.takeIf { it.isNotEmpty() },
+                    token = legacyToken.takeIf { it.isNotEmpty() },
                 )
             }
             "pair-watch" -> {
@@ -150,9 +152,11 @@ sealed interface EluvixDeepLink {
     data class Auth(
         val brainUrl: String?,
         val watchHost: String?,
-        val token: String,
+        val code: String? = null,
+        val token: String? = null,
     ) : EluvixDeepLink {
-        override fun toString(): String = "Auth(brainUrl=$brainUrl, watchHost=$watchHost, token=<redacted>)"
+        override fun toString(): String =
+            "Auth(brainUrl=$brainUrl, watchHost=$watchHost, code=<redacted>, token=<redacted>)"
     }
 
     data class PairWatch(

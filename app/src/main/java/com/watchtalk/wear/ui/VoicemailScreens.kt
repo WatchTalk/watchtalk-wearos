@@ -3,6 +3,7 @@ package com.watchtalk.wear.ui
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -152,9 +153,10 @@ fun VoicemailDetailScreen(
                                 CompactButton(
                                     onClick = { controller.player.togglePause() },
                                     colors = ButtonDefaults.secondaryButtonColors(),
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                                 ) {
                                     if (isPlaying) {
-                                        Text("||", fontSize = 11.sp)
+                                        Text("||", fontSize = 12.sp)
                                     } else {
                                         Icon(
                                             imageVector = Icons.Default.PlayArrow,
@@ -168,7 +170,7 @@ fun VoicemailDetailScreen(
                             val durText = vm.durationSeconds?.let { formatMinutesSeconds(it) }
                             Text(
                                 text = if (durText != null) "$pct% · $durText" else "$pct%",
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 color = Color(0xFF8E8E93),
                             )
                         }
@@ -179,7 +181,7 @@ fun VoicemailDetailScreen(
                     item {
                         Text(
                             text = rel,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = Color(0xFF8E8E93),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -201,7 +203,7 @@ fun VoicemailDetailScreen(
                         Text(
                             text = errorMessage!!,
                             color = Color(0xFFFF3B30),
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
                         )

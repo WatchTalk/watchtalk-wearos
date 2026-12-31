@@ -21,3 +21,9 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Keep Native C libopus JNI bridge (Java_com_watchtalk_wear_audio_NativeOpus_*)
+-keep class com.watchtalk.wear.audio.NativeOpus { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}

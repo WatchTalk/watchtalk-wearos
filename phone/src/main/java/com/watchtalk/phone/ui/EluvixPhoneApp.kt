@@ -8,6 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -172,7 +173,21 @@ fun EluvixPhoneApp(
         pendingDeepLink.value = null
         when (link) {
             is EluvixDeepLink.Auth -> {
-                container.settings.saveBrainAuth(link.brainUrl, link.token)
+                val targetBrain = link.brainUrl ?: brainUrl
+                val resolvedToken = when {
+                    !link.code.isNullOrBlank() -> runCatching {
+                        container.brainApi.redeemAuthCode(targetBrain, link.code)
+                    }.getOrElse { err ->
+                        statusBanner = "Sign-in code exchange failed: ${err.message}"
+                        return@LaunchedEffect
+                    }
+                    !link.token.isNullOrBlank() -> link.token
+                    else -> {
+                        statusBanner = "Sign-in link missing code."
+                        return@LaunchedEffect
+                    }
+                }
+                container.settings.saveBrainAuth(link.brainUrl, resolvedToken)
                 link.watchHost?.let { container.settings.saveWatchGatewayHost(it) }
                 statusBanner = "Signed in to Eluvix Brain!"
                 selectedTab = 1
@@ -321,7 +336,8 @@ fun EluvixPhoneApp(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp),
+                            .padding(bottom = 8.dp)
+                            .clickable { statusBanner = "" },
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -332,7 +348,8 @@ fun EluvixPhoneApp(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Dismiss",
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(20.dp)
+                                    .clickable { statusBanner = "" }
                                     .padding(start = 4.dp),
                             )
                         }

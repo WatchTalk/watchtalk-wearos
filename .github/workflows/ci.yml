@@ -6,6 +6,7 @@ on:
     tags: ["v*", "wearos/v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,15 +31,48 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Lint, Unit Tests, and Debug APK Build
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug bundleRelease --stacktrace
+      - name: Materialize Optional Play Upload Keystore
+        id: keystore
+        env:
+          WEAROS_KEYSTORE_BASE64: ${{ secrets.WEAROS_KEYSTORE_BASE64 }}
+          WEAROS_KEYSTORE_PASSWORD: ${{ secrets.WEAROS_KEYSTORE_PASSWORD }}
+          WEAROS_KEY_ALIAS: ${{ secrets.WEAROS_KEY_ALIAS }}
+          WEAROS_KEY_PASSWORD: ${{ secrets.WEAROS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${WEAROS_KEYSTORE_BASE64:-}" ] && [ -n "${WEAROS_KEYSTORE_PASSWORD:-}" ] && [ -n "${WEAROS_KEY_ALIAS:-}" ] && [ -n "${WEAROS_KEY_PASSWORD:-}" ]; then
+            KS_FILE="${RUNNER_TEMP}/watchtalk-upload-keystore.jks"
+            printf '%s' "${WEAROS_KEYSTORE_BASE64}" | tr -d '\n\r ' | base64 -d > "${KS_FILE}"
+            chmod 600 "${KS_FILE}"
+            echo "WEAROS_KEYSTORE_PATH=${KS_FILE}" >> "${GITHUB_ENV}"
+            echo "signed_for_play=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "signed_for_play=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning::WEAROS_KEYSTORE_* secrets absent; falling back to debug signing on non-tag builds."
+          fi
+
+      - name: Run Lint, Unit Tests, Debug APKs, and Release AABs
+        env:
+          WEAROS_KEYSTORE_PASSWORD: ${{ secrets.WEAROS_KEYSTORE_PASSWORD }}
+          WEAROS_KEY_ALIAS: ${{ secrets.WEAROS_KEY_ALIAS }}
+          WEAROS_KEY_PASSWORD: ${{ secrets.WEAROS_KEY_PASSWORD }}
+        run: |
+          ./gradlew lintDebug testDebugUnitTest :app:assembleDebug :phone:assembleDebug :app:bundleRelease :phone:bundleRelease --stacktrace
+          grep -q "com.watchtalk.wear.audio.NativeOpus -> com.watchtalk.wear.audio.NativeOpus:" app/build/outputs/mapping/release/mapping.txt
+          grep -q "com.watchtalk.wear.audio.NativeOpus -> com.watchtalk.wear.audio.NativeOpus:" phone/build/outputs/mapping/release/mapping.txt
+
+      - name: Scrub Temporary Upload Keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/watchtalk-upload-keystore.jks"
 
       - name: Upload Unit Test Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wearos-unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            phone/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
 
       - name: Upload Debug Wear OS APK
@@ -47,8 +81,20 @@ jobs:
           name: watchtalk-wearos-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
+      - name: Upload Debug Phone APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: watchtalk-phone-debug-apk
+          path: phone/build/outputs/apk/debug/phone-debug.apk
+
       - name: Upload Release Wear OS AAB
         uses: actions/upload-artifact@v4
         with:
           name: watchtalk-wearos-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload Release Phone AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: watchtalk-phone-release-aab
+          path: phone/build/outputs/bundle/release/phone-release.aab

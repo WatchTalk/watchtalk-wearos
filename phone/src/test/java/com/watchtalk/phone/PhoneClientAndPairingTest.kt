@@ -23,6 +23,14 @@ class PhoneClientAndPairingTest {
 
     @Test
     fun deepLinksParseFragmentsAndRedactSecrets() {
+        val authCode = PhoneWireProtocol.parseDeepLink(
+            "eluvix://auth?brain=https%3A%2F%2Fbrain.eluvix.com&watch=watch.eluvix.com#code=once_60s_xyz"
+        ) as EluvixDeepLink.Auth
+        assertEquals("https://brain.eluvix.com", authCode.brainUrl)
+        assertEquals("watch.eluvix.com", authCode.watchHost)
+        assertEquals("once_60s_xyz", authCode.code)
+        assertFalse(authCode.toString().contains("once_60s_xyz"))
+
         val auth = PhoneWireProtocol.parseDeepLink(
             "eluvix://auth?brain=https%3A%2F%2Fbrain.eluvix.com&watch=watch.eluvix.com#token=elx_brain_secret_123"
         ) as EluvixDeepLink.Auth
@@ -95,6 +103,9 @@ class PhoneClientAndPairingTest {
             )
 
             val brain = EluvixBrainApi()
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody("""{"token":"elx_exchanged_tok"}""")
+            )
             val me = runBlocking { brain.getMe(base, "tap-tok") }
             assertEquals("josh", me.tenantId)
             assertTrue(me.hasPasskey)
@@ -106,6 +117,9 @@ class PhoneClientAndPairingTest {
             val redeemed = runBlocking { watchRest.redeemPairing(base, issued.code, "Pixel 7a") }
             assertEquals("josh", redeemed.userId)
             assertFalse(redeemed.toString().contains("elx_brain_josh_phone_abc"))
+
+            val exchanged = runBlocking { brain.redeemAuthCode(base, "once_60s_xyz") }
+            assertEquals("elx_exchanged_tok", exchanged)
         } finally {
             server.shutdown()
         }

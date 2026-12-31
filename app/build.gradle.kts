@@ -52,11 +52,6 @@ android {
         versionCode = gitCommitCount
         versionName = appVersionName
 
-        ndk {
-            // Play Store: 64-bit only
-            abiFilters += listOf("arm64-v8a")
-        }
-
         buildConfigField("String", "PREFILL_SERVER_URL", localServerValue("WATCHTALK_SERVER_URL"))
         buildConfigField("String", "PREFILL_SERVER_TOKEN", localServerValue("WATCHTALK_SERVER_TOKEN"))
         buildConfigField("String", "PREFILL_TUNNEL_URL", localServerValue("WATCHTALK_TUNNEL_URL"))
@@ -79,6 +74,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            ndk {
+                // Play Store: 64-bit only
+                abiFilters += listOf("arm64-v8a")
+            }
             if (System.getenv("GITHUB_REF_TYPE") == "tag" && !hasReleaseKeystore) {
                 throw GradleException("Release tag build requires WEAROS_KEYSTORE_PATH / PASSWORD / ALIAS / KEY_PASSWORD secrets.")
             }

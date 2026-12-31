@@ -17,6 +17,7 @@ import com.watchtalk.phone.settings.PhoneSettings
 import com.watchtalk.wear.audio.PhoneOpusDecoder
 import com.watchtalk.wear.audio.PhoneOpusEncoder
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -122,8 +123,9 @@ class PhoneWatchTalkRestClient(
     suspend fun fetchAcknowledgmentWav(gatewayHostOrUrl: String, token: String, voiceId: String): ByteArray? =
         withContext(Dispatchers.IO) {
             val base = PhoneWireProtocol.buildHttpBase(gatewayHostOrUrl)
+            val encodedVoiceId = URLEncoder.encode(voiceId, "UTF-8")
             val req = Request.Builder()
-                .url("$base/voices/$voiceId/acknowledgment")
+                .url("$base/voices/$encodedVoiceId/acknowledgment")
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()
@@ -236,7 +238,6 @@ class PhoneCallController(
         preReadyQueue.clear()
         preReadySpeechSeen = false
         audio.isMuted = false
-        PhoneCallForegroundService.sync(appContext, true)
 
         scope.launch {
             val watchHost = settings.watchGatewayHost.value
@@ -245,6 +246,7 @@ class PhoneCallController(
                 fail("Sign in to Eluvix Brain or pair WatchTalk first")
                 return@launch
             }
+            PhoneCallForegroundService.sync(appContext, true)
 
             // Launch WebSocket handshake & pre-warm native libopus while AudioEngine initializes on IO.
             val wsUrl = PhoneWireProtocol.buildWsUrl(watchHost)
