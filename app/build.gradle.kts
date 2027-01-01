@@ -52,11 +52,13 @@ android {
         versionCode = gitCommitCount
         versionName = appVersionName
 
-        buildConfigField("String", "PREFILL_SERVER_URL", localServerValue("WATCHTALK_SERVER_URL"))
-        buildConfigField("String", "PREFILL_SERVER_TOKEN", localServerValue("WATCHTALK_SERVER_TOKEN"))
-        buildConfigField("String", "PREFILL_TUNNEL_URL", localServerValue("WATCHTALK_TUNNEL_URL"))
-        buildConfigField("String", "PREFILL_ACCESS_CLIENT_ID", localServerValue("WATCHTALK_ACCESS_CLIENT_ID"))
-        buildConfigField("String", "PREFILL_ACCESS_CLIENT_SECRET", localServerValue("WATCHTALK_ACCESS_CLIENT_SECRET"))
+        // Release defaults are empty: prefill secrets must never ship in a
+        // release APK/AAB (extractable from BuildConfig). Debug overrides.
+        buildConfigField("String", "PREFILL_SERVER_URL", "\"\"")
+        buildConfigField("String", "PREFILL_SERVER_TOKEN", "\"\"")
+        buildConfigField("String", "PREFILL_TUNNEL_URL", "\"\"")
+        buildConfigField("String", "PREFILL_ACCESS_CLIENT_ID", "\"\"")
+        buildConfigField("String", "PREFILL_ACCESS_CLIENT_SECRET", "\"\"")
     }
 
     signingConfigs {
@@ -71,6 +73,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "PREFILL_SERVER_URL", localServerValue("WATCHTALK_SERVER_URL"))
+            buildConfigField("String", "PREFILL_SERVER_TOKEN", localServerValue("WATCHTALK_SERVER_TOKEN"))
+            buildConfigField("String", "PREFILL_TUNNEL_URL", localServerValue("WATCHTALK_TUNNEL_URL"))
+            buildConfigField("String", "PREFILL_ACCESS_CLIENT_ID", localServerValue("WATCHTALK_ACCESS_CLIENT_ID"))
+            buildConfigField("String", "PREFILL_ACCESS_CLIENT_SECRET", localServerValue("WATCHTALK_ACCESS_CLIENT_SECRET"))
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -81,10 +90,12 @@ android {
             if (System.getenv("GITHUB_REF_TYPE") == "tag" && !hasReleaseKeystore) {
                 throw GradleException("Release tag build requires WEAROS_KEYSTORE_PATH / PASSWORD / ALIAS / KEY_PASSWORD secrets.")
             }
+            // Never silently debug-sign a release; unsigned (CI bundle
+            // check) or the real release keystore only.
             signingConfig = if (hasReleaseKeystore) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

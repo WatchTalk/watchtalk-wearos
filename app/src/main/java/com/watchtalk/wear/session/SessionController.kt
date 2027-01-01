@@ -180,12 +180,28 @@ class SessionController(
 
     /**
      * Sends the wearer's wrist decision for a staged approval (Phase 8.1).
-     * Refuses non-voice-approvable kinds client-side and suppresses duplicate rapid taps.
+     *
+     * - Approving a non-voice-approvable (NEVER_VOICE) kind is refused
+     *   client-side; it needs a phone passkey tap. Rejecting one is
+     *   allowed: the brain's decide route requires no passkey for a
+     *   rejection, and a wrist "no" must not wait for the phone.
+     * - Unknown ids (stale notification action, already-decided item)
+     *   send nothing instead of a blind wire decision.
+     * - A failed socket send rolls the deciding lock back and surfaces
+     *   feedback instead of silently locking the banner until timeout.
+     * Duplicate rapid taps are suppressed.
      */
     fun decideApproval(approvalId: String, approved: Boolean) {
         if (_phase.value !is Phase.Active) return
         val item = _stagedApprovals.value.firstOrNull { it.approvalId == approvalId }
-        if (item != null && !item.voiceApprovable) return
+        if (item == null) {
+            showApprovalFeedback("Approval no longer pending")
+            return
+        }
+        // Only a currently queued, unexpired item; approving a
+        // non-voice-approvable kind still needs a phone passkey tap.
+        if (isExpired(item)) return
+        if (approved && !item.voiceApprovable) return
         if (approvalId in _decidingApprovalIds.value) return
 
         val decision = if (approved) "approved" else "rejected"
@@ -196,8 +212,17 @@ class SessionController(
             _decidingApprovalIds.value = _decidingApprovalIds.value - approvalId
             decisionTimeoutJobs.remove(approvalId)
         }
+        val sent = socket.send(
+            ClientMessage.ApprovalDecide(approvalId = approvalId, decision = decision)
+        )
+        if (!sent) {
+            decisionTimeoutJobs.remove(approvalId)?.cancel()
+            _decidingApprovalIds.value = _decidingApprovalIds.value - approvalId
+            haptics.onApprovalResult(false)
+            showApprovalFeedback("Not sent - check connection")
+            return
+        }
         haptics.onApprovalDecisionTap()
-        socket.send(ClientMessage.ApprovalDecide(approvalId = approvalId, decision = decision))
     }
 
     /**
@@ -562,7 +587,7 @@ class SessionController(
                         updated[existingIdx] = msg
                         setStagedQueue(updated)
                     } else {
-                        setStagedQueue(pruned + msg)
+                        setStagedQueue((pruned + msg).takeLast(20))
                         haptics.onApprovalStaged(msg.voiceApprovable)
                     }
                 }

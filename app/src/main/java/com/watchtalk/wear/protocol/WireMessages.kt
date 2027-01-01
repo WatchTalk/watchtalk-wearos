@@ -9,6 +9,9 @@ import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
+/** Kinds a wrist tap may approve; everything else needs a passkey. */
+val VOICE_APPROVABLE_KINDS = setOf("file-issue", "run-report", "delegate-work", "reminder-complete")
+
 @Serializable
 data class AudioFormatDescriptor(
     val encoding: String,
@@ -374,7 +377,9 @@ sealed interface ServerMessage {
                         approvalId = body.approvalId,
                         kind = body.kind,
                         title = body.title,
-                        voiceApprovable = body.voiceApprovable,
+                        // Client-side allowlist: the server boolean alone
+                        // never makes a NEVER_VOICE kind voice-approvable.
+                        voiceApprovable = body.voiceApprovable && body.kind in VOICE_APPROVABLE_KINDS,
                         expiresAt = body.expiresAt,
                     )
                 }

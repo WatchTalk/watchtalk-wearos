@@ -47,7 +47,16 @@ class KeystoreSecretStore(context: Context) : SecretStoring {
             val cipherText = Base64.decode(stored.substring(sep + 1), Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(cipherText), Charsets.UTF_8)
+            cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
+            try {
+                String(cipher.doFinal(cipherText), Charsets.UTF_8)
+            } catch (_: Exception) {
+                // Legacy value written before AAD binding: decrypt once and
+                // re-store bound to this key name.
+                val legacy = Cipher.getInstance(TRANSFORMATION)
+                legacy.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+                String(legacy.doFinal(cipherText), Charsets.UTF_8).also { setSecret(it, key) }
+            }
         } catch (_: Exception) {
             null
         }
@@ -55,15 +64,18 @@ class KeystoreSecretStore(context: Context) : SecretStoring {
 
     override fun setSecret(value: String?, key: String) {
         if (value.isNullOrEmpty()) {
-            prefs.edit().remove(key).apply()
+            prefs.edit().remove(key).commit()
             return
         }
         try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
             val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             val encB64 = Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
-            prefs.edit().putString(key, "$ivB64:$encB64").apply()
+            check(prefs.edit().putString(key, "$ivB64:$encB64").commit()) { "secret write failed" }
+        } catch (e: IllegalStateException) {
+            throw e // write failure must surface, never silently drop a secret
         } catch (_: Exception) {
             // Never log secret values.
         }

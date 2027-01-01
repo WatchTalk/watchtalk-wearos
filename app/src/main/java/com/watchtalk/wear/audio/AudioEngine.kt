@@ -221,7 +221,9 @@ class AndroidCallAudioEngine(
 
     override fun enqueueWavClip(wavBytes: ByteArray): Boolean {
         if (!running.get()) return false
+        if (wavBytes.size > 8 * 1024 * 1024) return false
         val decoded = WavParser.parse(wavBytes) ?: return false
+        if (decoded.durationSeconds > 120.0) return false
         val resampled = decoded.resampleTo(WireAudioFormat.DOWNLINK.sampleRate)
         // Brief silent lead-in lets the watch speaker amp and AudioFlinger complete warmup
         // cycles before the opening consonant renders.

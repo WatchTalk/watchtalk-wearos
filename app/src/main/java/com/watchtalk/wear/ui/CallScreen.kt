@@ -674,22 +674,47 @@ private fun StagedApprovalBanner(
                 )
             }
         } else {
-            Chip(
-                onClick = onDismissPasskey,
-                colors = ChipDefaults.secondaryChipColors(),
-                modifier = Modifier
-                    .fillMaxWidth(0.85f)
-                    .heightIn(min = 48.dp),
-                label = {
-                    Text(
-                        text = "Dismiss",
-                        color = WatchSubtle,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
-                },
-            )
+            // Passkey kinds cannot be approved from the wrist, but a
+            // rejection needs no passkey (brain decide route), so offer
+            // Reject alongside the local-only Dismiss.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Chip(
+                    enabled = !isDeciding,
+                    onClick = onReject,
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    label = {
+                        Text(
+                            text = if (isDeciding) "Sending…" else "Reject",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    },
+                )
+                Chip(
+                    onClick = onDismissPasskey,
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp),
+                    label = {
+                        Text(
+                            text = "Dismiss",
+                            color = WatchSubtle,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
         }
     }
 }
